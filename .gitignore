@@ -1,0 +1,26 @@
+# Rust
+/target/
+/.tools/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local configuration, model weights and personal data
+.env
+.env.*
+!.env.example
+/models/
+/data/
+/logs/
+*.gguf
+*.safetensors
+*.sqlite*
+*.db
+
+# Editors
+.idea/
+.vscode/
+Thumbs.db
