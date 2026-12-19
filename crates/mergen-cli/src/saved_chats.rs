@@ -19,10 +19,10 @@ use std::{
 // No open database or active ID in private mode, even on startup.
 pub struct Chats {
     path: PathBuf,
-    store: Option<History>,
+    pub(crate) store: Option<History>,
     worker: Option<Worker>,
     search_ms: Option<u128>,
-    choice: Option<Action>,
+    pub(crate) choice: Option<Action>,
 }
 
 pub struct Context {
@@ -239,6 +239,11 @@ fn choose(store: &History) -> io::Result<Option<i64>> {
 }
 
 impl Chats {
+    pub fn documents(&mut self) -> Option<(&Path, &mut Option<Worker>)> {
+        self.store.as_ref()?;
+        Some((&self.path, &mut self.worker))
+    }
+
     pub fn prepare(manager: &ModelManager, private: bool) -> io::Result<Self> {
         let path = env::var_os("MERGEN_CHAT_HOME")
             .map(PathBuf::from)

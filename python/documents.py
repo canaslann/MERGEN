@@ -1,0 +1,209 @@
+"""Local, on-demand document index. Optional shared CPU encoder, no network or chat database access."""
+import json
+import re
+import sqlite3
+import sys
+import unicodedata
+from contextlib import closing
+from pathlib import Path
+
+LIMIT = 8 * 1024 * 1024
+STOP = set("bir ve ile bana bu su icin mi nedir neydi nasil hangi ne zaman kac kadar kim nerede neler belgede gore nedir the is are in of to what when where how much was".split())
+
+
+def normalize(value):
+    value = unicodedata.normalize("NFKD", value.casefold().replace("ı", "i"))
+    return "".join(c for c in value if not unicodedata.combining(c))
+
+
+def pages(path, data=None):
+    from io import BytesIO
+    if data is None and (not path.is_file() or path.stat().st_size > LIMIT):
+        raise ValueError("Dosya bulunamadı veya 8 MiB sınırını aşıyor.")
+    if data is not None and len(data) > LIMIT:
+        raise ValueError("8 MiB")
+    if path.suffix.lower() in (".txt", ".md", ".csv"):
+        yield (path.read_bytes() if data is None else data).decode("utf-8-sig")
+    elif path.suffix.lower() == ".pdf":
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            raise ValueError("PDF desteği için pypdf kurulmalı.") from None
+        with (path.open("rb") if data is None else BytesIO(data)) as stream:
+            reader = PdfReader(stream)
+            if reader.is_encrypted or len(reader.pages) > 500:
+                raise ValueError("Şifreli veya 500 sayfadan uzun PDF desteklenmiyor.")
+            for page in reader.pages:
+                yield page.extract_text()
+    elif path.suffix.lower() == ".docx":
+        import zipfile
+        from xml.etree import ElementTree
+        with zipfile.ZipFile(path if data is None else BytesIO(data)) as archive:
+            if archive.getinfo("word/document.xml").file_size > LIMIT:
+                raise ValueError("DOCX metni çok büyük.")
+            root = ElementTree.fromstring(archive.read("word/document.xml"))
+            yield "\n".join("".join(t.text or "" for t in p.iterfind(".//{*}t"))
+                            for p in root.iterfind(".//{*}p"))
+    else:
+        raise ValueError("Desteklenen dosyalar: TXT, MD, CSV, DOCX, PDF.")
+
+
+def chunks(path, data=None):
+    total = 0
+    for page, raw in enumerate(pages(path, data), 1):
+        total += len(raw)
+        if total > 2_000_000 or "\0" in raw:
+            raise ValueError("Metin çok uzun veya geçersiz.")
+        body = " ".join(raw.split())
+        start = 0
+        while start < len(body):
+            end = min(start + 410, len(body))
+            # Two passages must fit alongside the question in the 2K model.
+            sample = body[start:end].encode()[:460].decode(errors="ignore")
+            end = start + len(sample)
+            if end < len(body):
+                cut = body.rfind(" ", start + len(sample) * 3 // 4, end)
+                if cut > 0:
+                    end = cut
+            yield page, body[start:end]
+            if end == len(body):
+                break
+            start = end - 60
+
+
+def add(db, path):
+    path = path.resolve()
+    db.execute("INSERT OR IGNORE INTO docs(path) VALUES(?)", (str(path),))
+    key, = db.execute("SELECT id FROM docs WHERE path=?", (str(path),)).fetchone()
+    remove_parts(db, key)
+    count = 0
+    for count, (page, body) in enumerate(chunks(path), 1):
+        cursor = db.execute("INSERT INTO parts VALUES(?,?,?,?,?)",
+                            (normalize(body), key, page, count, body))
+        db.execute("INSERT INTO vectors_v1(id,doc) VALUES(?,?)", (cursor.lastrowid, key))
+    if not count:
+        raise ValueError("Metin bulunamadı. Taranmış sayfalar için OCR gerekiyor.")
+    return f"#{key} {path.name} — {count} parça dizine eklendi."
+
+
+def remove_parts(db, key):
+    db.execute("DELETE FROM vectors_v1 WHERE doc=?", (key,))
+    db.execute("DELETE FROM parts WHERE doc=?", (key,))
+
+
+def schema(db):
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 1:
+        return
+    db.execute("CREATE TABLE IF NOT EXISTS vectors_v1(id INTEGER PRIMARY KEY, doc INTEGER, embedding BLOB)")
+    db.execute("CREATE INDEX IF NOT EXISTS pending_vectors ON vectors_v1(id) WHERE embedding IS NULL")
+    db.execute("INSERT OR IGNORE INTO vectors_v1(id,doc) SELECT rowid,doc FROM parts")
+    db.execute("PRAGMA user_version=1")
+    db.execute("CREATE INDEX IF NOT EXISTS vectors_doc ON vectors_v1(doc)")
+    db.commit()
+
+
+def extend_documents(home, encoder):
+    """Commit one small CPU batch. Never write stale vectors after replacement."""
+    file = home / "documents.sqlite3"
+    if not file.is_file():
+        return False
+    with closing(sqlite3.connect(file, timeout=.3)) as db, db:
+        schema(db)
+        rows = db.execute("""
+            SELECT p.rowid,p.doc,p.body FROM vectors_v1 v CROSS JOIN parts p
+            WHERE v.embedding IS NULL AND p.rowid=v.id LIMIT 9
+        """).fetchall()
+        if not rows:
+            return False
+        vectors = encoder.encode([row[2] for row in rows[:8]])
+        for (idx, key, body), vector in zip(rows, vectors):
+            db.execute("""UPDATE vectors_v1 SET embedding=? WHERE id=? AND doc=?
+                AND EXISTS (SELECT 1 FROM parts WHERE rowid=vectors_v1.id AND body=?)""",
+                       (vector.astype("<f4").tobytes(), idx, key, body))
+        return len(rows) > 8
+
+
+def semantic_scores(db, question, encoder):
+    import numpy as np
+    query = encoder.encode([question])[0]
+    cursor = db.execute("SELECT id,embedding FROM vectors_v1 WHERE embedding IS NOT NULL")
+    best = []
+    while batch := cursor.fetchmany(512):
+        matrix = np.frombuffer(b"".join(row[1] for row in batch), dtype="<f4").reshape(len(batch), -1)
+        scores = np.einsum("ij,j->i", matrix, query)
+        best.extend((float(scores[i]), batch[i][0]) for i in scores.argsort()[-8:] if scores[i] >= .46)
+        best = sorted(best, reverse=True)[:8]
+    return best
+
+
+def search(db, question, encoder=None):
+    words = list(dict.fromkeys(w for w in re.findall(r"\w+", normalize(question))
+                               if w not in STOP and (len(w) >= 2 or w.isdigit())))[:12]
+    if not words:
+        return []
+    def term(w):
+        # Preserve IDs and dates exactly even if their prefixes coincide.
+        return '"' + w[:6] + '"*' if len(w) >= 6 and w.isalpha() else '"' + w + '"'
+    match = " OR ".join(map(term, words))
+    db.execute("BEGIN")
+    lexical = db.execute("""
+        SELECT rowid FROM parts WHERE parts MATCH ? ORDER BY rank LIMIT 8
+    """, (match,)).fetchall()
+    ranks = {idx: 1 / (3 + i) for i, (idx,) in enumerate(lexical)}
+    # Never substitute a semantically similar identifier for an exact code.
+    if encoder is not None and not any(c.isdigit() for c in question):
+        for i, (score, idx) in enumerate(semantic_scores(db, question, encoder)):
+            ranks[idx] = ranks.get(idx, 0) + score * 1.5 / (3 + i)
+    hits = []
+    for idx in sorted(ranks, key=ranks.get, reverse=True)[:2]:
+        key, page, part, body, name = db.execute("""
+            SELECT doc,page,part,body,path FROM parts JOIN docs ON doc=docs.id
+            WHERE parts.rowid=?""", (idx,)).fetchone()
+        path = Path(name)
+        location = f"s. {page}, " if path.suffix.lower() == ".pdf" else ""
+        hits.append({"source": f"#{key} {path.name} ({location}parça {part})", "text": body})
+    return hits
+
+
+def execute(home, op, arg, encoder=None):
+    file = home / "documents.sqlite3"
+    if op != "ekle" and not file.exists():
+        return {"message": "Dizin boş. /belge ekle <dosya>"}
+    home.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(file)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT UNIQUE)")
+        db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS parts USING fts5(words, doc UNINDEXED, page UNINDEXED, part UNINDEXED, body UNINDEXED)")
+        schema(db)
+        if op == "ekle":
+            message = add(db, Path(arg.strip('"')))
+        elif op == "liste":
+            message = "\n".join(f"#{k} {p}" for k, p in db.execute("SELECT id,path FROM docs")) or "Dizin boş."
+        elif op == "sil":
+            if not re.fullmatch(r"[0-9]{1,12}", arg):
+                raise ValueError("Kullanım: /belge sil <id>")
+            key = int(arg)
+            if not db.execute("DELETE FROM docs WHERE id=?", (key,)).rowcount:
+                raise ValueError("Belge bulunamadı.")
+            remove_parts(db, key)
+            message = f"#{key} dizinden kaldırıldı. Dosya korundu."
+        else:
+            hits = search(db, arg, encoder)
+            if hits:
+                return {"hits": hits}
+            message = "Belgelerde eşleşme yok."
+        return {"message": message}
+
+
+if __name__ == "__main__" and "MERGEN_RECALL_WORKER" not in globals():
+    home, op, arg = json.load(sys.stdin)
+    if op == "ekle":
+        sys.path.insert(0, sys.argv[1])
+    try:
+        result = execute(Path(home), op, arg)
+    except UnicodeError:
+        result = {"message": "Metin dosyası UTF-8 olmalı."}
+    except ValueError as error:
+        result = {"message": str(error)}
+    except Exception as error:
+        result = {"message": f"Belge işlemi başarısız ({type(error).__name__})."}
+    print(json.dumps(result))

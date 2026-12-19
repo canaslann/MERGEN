@@ -1,0 +1,81 @@
+"""Opt-in desktop bridge integration test. Never write to personal chat or memory databases."""
+import base64
+import json
+import sqlite3
+from contextlib import closing
+import subprocess
+import tempfile
+from pathlib import Path
+
+from check_chat_history import ROOT, chat_env
+
+
+def check(home):
+    path = home / "örnek metin.md"
+    path.write_text("Deneme projesinin teslim tarihi 15 Temmuz 2031. Kod KAVUN-78.", encoding="utf8")
+    with subprocess.Popen([ROOT / "target/release/examples/desktop_worker.exe"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                          encoding="utf8", cwd=ROOT, env=chat_env(home)) as worker:
+        def send(op, **args):
+            print(op, flush=True)
+            print(json.dumps(dict(op=op, **args),ensure_ascii=False),file=worker.stdin,flush=True)
+            while True:
+                line=worker.stdout.readline()
+                assert line, "worker exited"
+                data=json.loads(line)
+                assert "error" not in data, data
+                if data.get("done"):
+                    return data["result"]
+        try:
+            for prompt,action in [("Gizli moda geç","private"),("Exit private mode","leave"),
+                                  ("Hakkımda ne biliyorsun?","memory"),("Show my chats","search")]:
+                assert send("chat",prompt=prompt)=={"action":action}
+            assert not (home / "history.sqlite3").exists()
+            attachment = send("extract",name=path.name,key="sample",data=base64.b64encode(path.read_bytes()).decode())
+            assert attachment["parts"][0][0]==1 and "KAVUN-78" in attachment["parts"][0][1]
+            detail = send("chat",private=True,files=[attachment],prompt="Deneme kodu nedir?")
+            assert detail["sources"][0]["name"]==path.name
+            assert not (home / "history.sqlite3").exists()
+            assert not (home / "documents.sqlite3").exists()
+            assert not send("history")
+            detail = send("chat",files=[attachment],prompt="Deneme kodunu yaz.")
+            stored = send("open",id=detail["id"])[0]["meta"]
+            assert stored["files"][0]["key"]=="sample" and stored["sources"]==detail["sources"]
+            follow = send("chat",files=detail["files"],id=detail["id"],prompt="What is the deadline?")
+            assert "2031" in follow["sources"][0]["text"]
+            assert not send("delete",id=detail["id"])
+            with closing(sqlite3.connect(home/"history.sqlite3")) as db:
+                for table in ("chat_files","chat_sources"):
+                    assert db.execute("SELECT count(*) FROM "+table).fetchone()==(0,)
+            assert send("models")["rows"]
+            assert send("auto",enabled=False)["enabled"] is False
+            item=send("remember",label="Renk",value="Lacivert")["items"][0]
+            assert send("remember",id=item["id"],label="Renk",value="Yeşil")["items"][0]["value"]=="Yeşil"
+            assert not send("forget",id=item["id"])["items"]
+            assert send("auto",enabled=True)["enabled"]
+            doc=send("addFile",arg=str(path))["files"][0]
+            assert "2031" in send("searchFile",arg="KAVUN-78")["hits"][0]["text"]
+            assert send("askFile",arg="Teslim tarihi nedir?")["answer"]
+            assert not send("dropFile",arg=doc["id"])["files"] and path.exists()
+            assert not send("history")
+            text="Projemin adı Kuzey."
+            chat=send("chat",prompt=text)
+            assert chat["changed"] and send("memory")["items"]
+            assert send("open",id=chat["id"])[0]["question"]==text
+            assert send("search",arg="KUZEY")==[chat["id"]]
+            assert send("chat",prompt="Bunu kaydetme. Sadece tamam yaz.",id=chat["id"])["unsaved"]
+            send("private")
+            send("chat",private=True,prompt="Gizli kod A-33. Sadece tamam yaz.")
+            assert [row["count"] for row in send("history")]==[1]
+            assert send("models")["loaded"]=="qwen-fast"
+            assert not send("unload")["loaded"]
+            assert not send("delete",id=chat["id"])
+            print("Desktop bridge OK")
+        finally:
+            worker.stdin.close()
+            worker.wait(timeout=15)
+
+
+if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        check(Path(tmp))

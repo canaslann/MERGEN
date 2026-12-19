@@ -168,6 +168,15 @@ impl History {
              CREATE TABLE IF NOT EXISTS recall_hidden (
                 turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE
              );
+             CREATE TABLE IF NOT EXISTS chat_files (
+                 chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                 file_key TEXT NOT NULL, snapshot TEXT NOT NULL,
+                 PRIMARY KEY(chat_id,file_key)
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS chat_sources (
+                 turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
+                 details TEXT NOT NULL
+             );
              DROP TRIGGER IF EXISTS suppress_old_memory;
              DROP TRIGGER IF EXISTS suppress_deleted_memory;
              CREATE TABLE IF NOT EXISTS memory_evidence (
@@ -495,6 +504,33 @@ impl History {
     }
 
     pub fn append_with_capture(&mut self, turn: &Turn, queue: bool) -> Result<i64> {
+        self.append_details(turn, queue, None, &[])
+    }
+
+    pub fn chat_file(&self, chat_id: i64, key: &str) -> Result<String> {
+        self.db.query_row(
+            "SELECT snapshot FROM chat_files WHERE chat_id=? AND file_key=?",
+            params![chat_id, key],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn append_document(
+        &mut self,
+        turn: &Turn,
+        details: &str,
+        files: &[(String, String)],
+    ) -> Result<i64> {
+        self.append_details(turn, false, Some(details), files)
+    }
+
+    fn append_details(
+        &mut self,
+        turn: &Turn,
+        queue: bool,
+        details: Option<&str>,
+        files: &[(String, String)],
+    ) -> Result<i64> {
         let tx = self.db.transaction()?;
         let id = match self.active {
             Some(id) => id,
@@ -508,6 +544,21 @@ impl History {
             "INSERT INTO turns(chat_id,prompt,answer,tokens) VALUES(?,?,?,?)",
             params![id, turn.prompt, turn.answer, turn.tokens],
         )?;
+        let turn_id = tx.last_insert_rowid();
+        if let Some(details) = details {
+            // Attachment answers must never become cross-chat recall material.
+            tx.execute("INSERT INTO recall_hidden VALUES(?)", [turn_id])?;
+            tx.execute(
+                "INSERT INTO chat_sources VALUES(?,?)",
+                params![turn_id, details],
+            )?;
+            for (key, body) in files {
+                tx.execute(
+                    "INSERT INTO chat_files VALUES(?,?,?)",
+                    params![id, key, body],
+                )?;
+            }
+        }
         if queue {
             tx.execute("INSERT INTO memory_pending SELECT ? FROM memory_settings WHERE singleton=1 AND enabled",
                 [tx.last_insert_rowid()])?;
@@ -556,12 +607,29 @@ impl History {
     }
 
     pub fn transcript(&self, mut show: impl FnMut(&str, &str)) -> Result<()> {
+        self.transcript_for(self.active, &mut show)
+    }
+
+    /// Read a conversation without changing the CLI's active selection.
+    pub fn transcript_for(&self, id: Option<i64>, mut show: impl FnMut(&str, &str)) -> Result<()> {
+        self.transcript_with_sources(id, |q, a, _| show(q, a))
+    }
+
+    pub fn transcript_with_sources(
+        &self,
+        id: Option<i64>,
+        mut show: impl FnMut(&str, &str, Option<String>),
+    ) -> Result<()> {
         let mut stmt = self
             .db
-            .prepare("SELECT prompt,answer FROM turns WHERE chat_id=? ORDER BY id")?;
-        let mut rows = stmt.query([self.active])?;
+            .prepare("SELECT prompt,answer,details FROM turns LEFT JOIN chat_sources ON turns.id=chat_sources.turn_id WHERE chat_id=? ORDER BY id")?;
+        let mut rows = stmt.query([id])?;
         while let Some(row) = rows.next()? {
-            show(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?);
+            show(
+                &row.get::<_, String>(0)?,
+                &row.get::<_, String>(1)?,
+                row.get(2)?,
+            );
         }
         Ok(())
     }

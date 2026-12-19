@@ -1,6 +1,7 @@
 # Rust
 /target/
 /.tools/
+/MERGEN.exe
 
 # Python
 .venv/

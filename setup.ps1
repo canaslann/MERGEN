@@ -21,7 +21,7 @@ try {
     Invoke-SetupCheck python @('-B', '-m', 'unittest', 'discover', '-s', 'python/tests', '-v')
     Invoke-SetupCheck cargo @('build', '--workspace', '--release', '--offline', '--locked')
     Invoke-SetupCheck "$PSScriptRoot\target\release\mergen.exe" @('durum')
-    Write-Host 'MERGEN setup verified. Run .\mergen.cmd to see available commands.'
+    Write-Host 'MERGEN setup verified. Run .\target\release\mergen.exe help for CLI commands.'
 }
 finally {
     Pop-Location

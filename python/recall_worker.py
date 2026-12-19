@@ -295,10 +295,17 @@ def main():
     encoder = Encoder(Path(sys.argv[1]))
     index = None
     pending = False
+    documents_pending = False
     while True:
         try:
-            job = jobs.get(block=not pending or paused.is_set())
+            job = jobs.get(block=not (pending or documents_pending) or paused.is_set())
         except queue.Empty:
+            if not pending:
+                try:
+                    documents_pending = extend_documents(home, encoder)
+                except Exception:
+                    documents_pending = False
+                continue
             try:
                 pending = index.extend(paused)
             except sqlite3.OperationalError:
@@ -309,9 +316,22 @@ def main():
                 index.db.close()
             break
         if "open" in job:
+            home = Path(job["open"]).parent
+            documents_pending = (home / "documents.sqlite3").is_file()
             path = Path(job["open"]).resolve().as_uri() + "?mode=rw"
             index = Index(sqlite3.connect(path, uri=True, timeout=.3), encoder)
             pending = True
+        elif "documents_changed" in job:
+            documents_pending = True
+        elif "documents" in job:
+            try:
+                if documents_pending:
+                    documents_pending = extend_documents(home, encoder)
+                result = execute(home, "ara", job["documents"], encoder)
+                result["indexing"] = documents_pending
+            except Exception:
+                result = {"fallback": True}
+            print(json.dumps(result), flush=True)
         elif "index" in job:
             index.compacting = False
             pending = True
@@ -334,4 +354,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if "MERGEN_RECALL_WORKER" not in globals():
+        from documents import extend_documents, execute
     main()

@@ -10,11 +10,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def chat_command(private=False):
+    return [str(ROOT / "target/release/mergen.exe"), "oturum",
+            *(["--gizli"] if private else []), "qwen-fast"]
+
+
+def chat_env(home):
+    return dict(os.environ, MERGEN_HOME=str(ROOT / "data/engine-test"),
+                MERGEN_ENGINE_HOME=str(ROOT / ".tools/ollama"), MERGEN_CHAT_HOME=str(home),
+                MERGEN_GPU_BACKEND="vulkan", OLLAMA_VULKAN="true", CUDA_VISIBLE_DEVICES="-1")
+
+
 def run(home, *lines, private=False):
-    launcher = "gizli-sohbet.cmd" if private else "sohbet.cmd"
     result = subprocess.run(
-        [str(ROOT / launcher)], cwd=ROOT, encoding="utf-8",
-        env=dict(os.environ, MERGEN_CHAT_HOME=str(home)),
+        chat_command(private), cwd=ROOT, encoding="utf-8",
+        env=chat_env(home),
         input="\n".join((*lines, "/cik", "")), capture_output=True, timeout=240,
     )
     print(result.stdout)

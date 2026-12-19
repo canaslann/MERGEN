@@ -170,6 +170,7 @@ pub fn parse(text: &str) -> Option<Command> {
 }
 
 pub fn help() {
+    println!("{}", crate::documents::HELP);
     for entry in COMMANDS {
         println!(
             "  {:<10} {}  ({})",

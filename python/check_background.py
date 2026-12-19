@@ -1,18 +1,17 @@
 """Live GPU lifecycle and interruption checks using synthetic messages only."""
 from contextlib import closing
-import os
+from check_chat_history import ROOT, chat_command, chat_env
 from pathlib import Path
 import sqlite3
 import subprocess
 import tempfile
 import time
 
-from check_chat_history import ROOT
 
 
 def check(home):
-    with subprocess.Popen([str(ROOT / "sohbet.cmd")], cwd=ROOT,
-                          env=dict(os.environ, MERGEN_CHAT_HOME=str(home)),
+    with subprocess.Popen(chat_command(), cwd=ROOT,
+                          env=chat_env(str(home)),
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT) as proc:
         def ask(text=None):

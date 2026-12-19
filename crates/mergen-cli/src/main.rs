@@ -1,3 +1,4 @@
+mod documents;
 mod model_commands;
 mod recall;
 mod saved_chats;

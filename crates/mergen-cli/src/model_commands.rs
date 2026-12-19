@@ -278,6 +278,17 @@ fn run_session(
             break;
         }
         let prompt = line.trim();
+        if prompt.split_whitespace().next() == Some("/belge") {
+            if let Err(error) = crate::documents::run(
+                chats.documents(),
+                &session,
+                prompt["/belge".len()..].trim(),
+                print_chunk,
+            ) {
+                println!("Belge hatası: {error}");
+            }
+            continue;
+        }
         match session_input::parse(prompt) {
             Some(Command::Exit) => break,
             Some(Command::Status) => {

@@ -1,5 +1,6 @@
 """Repeatable end-to-end latency and cross-chat recall check on synthetic data."""
 import os
+from check_chat_history import chat_command, chat_env
 from pathlib import Path
 import sqlite3
 import statistics
@@ -37,8 +38,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mergen-bench-") as tmp:
         seed(Path(tmp))
         start = time.perf_counter()
-        with subprocess.Popen([str(ROOT / "sohbet.cmd")], cwd=ROOT,
-                env=dict(os.environ, MERGEN_CHAT_HOME=tmp), stdin=subprocess.PIPE,
+        with subprocess.Popen(chat_command(), cwd=ROOT,
+                env=chat_env(tmp), stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as p:
             def read():
                 data = bytearray()

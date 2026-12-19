@@ -1,5 +1,5 @@
 """Measure user-visible latency with automatic capture on and a private test DB."""
-import os
+from check_chat_history import chat_command, chat_env
 import argparse
 import sqlite3
 from contextlib import closing
@@ -15,8 +15,8 @@ PROMPT = b"Sen     > "
 
 
 def bench(home, delay):
-    with subprocess.Popen([str(ROOT / "sohbet.cmd")], cwd=ROOT,
-                          env=dict(os.environ, MERGEN_CHAT_HOME=home),
+    with subprocess.Popen(chat_command(), cwd=ROOT,
+                          env=chat_env(home),
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT) as proc:
         def read(marker):

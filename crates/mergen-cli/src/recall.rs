@@ -31,14 +31,25 @@ impl Worker {
         {
             return None;
         }
-        let mut child = Command::new("python")
+        let mut command = Command::new("python");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let mut child = command
             .args([
                 "-I",
                 "-X",
                 "utf8",
                 "-u",
                 "-c",
-                include_str!("../../../python/recall_worker.py"),
+                concat!(
+                    "MERGEN_RECALL_WORKER = True\n",
+                    include_str!("../../../python/documents.py"),
+                    "\n",
+                    include_str!("../../../python/recall_worker.py"),
+                ),
             ])
             .arg(root)
             .stdin(Stdio::piped())
@@ -76,13 +87,21 @@ impl Worker {
         writeln!(self.input, "{}", json!({"index":true}))
     }
 
+    pub fn documents_changed(&mut self) -> io::Result<()> {
+        writeln!(self.input, "{}", json!({"documents_changed":true}))
+    }
+
     pub fn idle(&mut self, idle: bool) -> io::Result<()> {
         writeln!(self.input, "{}", json!({"idle":idle}))
     }
 
     pub fn query(&mut self, request: Value) -> io::Result<Value> {
         writeln!(self.input, "{request}")?;
-        let timeout = if self.cold { 5000 } else { 900 };
+        let timeout = if self.cold || request.get("documents").is_some() {
+            5000
+        } else {
+            900
+        };
         let line = self
             .output
             .recv_timeout(Duration::from_millis(timeout))
