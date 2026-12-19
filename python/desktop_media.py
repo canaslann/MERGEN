@@ -1,56 +1,150 @@
 """Desktop-only in-memory extraction, passage selection and local voice input."""
 import base64
 import math
+import os
+import zlib
+
+if "MERGEN_RECALL_WORKER" not in globals():
+    import json, re, sqlite3, sys
+    from contextlib import closing
+    from pathlib import Path
+    from documents import Encoder, STOP, chunks, normalize, rerank, LIMIT
 
 
 def read_attachment(req):
     path = Path(req["name"])
-    data = base64.b64decode(req["data"], validate=True)
+    data = base64.b64decode(req.pop("data"), validate=True)
     parts = list(chunks(path, data))
     if not parts:
         return {"error": "emptyFile"}
-    return {"name": path.name, "size": len(data), "key": req["key"], "parts": parts}
+    result = {"name":path.name, "size":len(data), "key":req["key"]}
+    if len(parts) > 2048:
+        payload = json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode()
+        result["packed"] = base64.b64encode(zlib.compress(payload, 1)).decode()
+    else:
+        result["parts"] = parts
+    return result
 
 
-def passages(req):
-    """Rank only the attached snapshots. Reserve space for every selected file."""
+def unpack(doc):
+    if "packed" not in doc:
+        return doc["parts"]
+    stream = zlib.decompressobj()
+    data = stream.decompress(base64.b64decode(doc["packed"], validate=True), LIMIT * 4)
+    if not stream.eof:
+        raise ValueError("Invalid snapshot")
+    return json.loads(data)
+
+
+def lexical_ranks(texts, terms):
+    # The shared Documents database must never receive a chat attachment.
+    if not terms:
+        return {}
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("PRAGMA temp_store=MEMORY")
+        db.execute("CREATE VIRTUAL TABLE snippets USING fts5(body)")
+        db.executemany("INSERT INTO snippets(rowid,body) VALUES (?,?)", enumerate(texts))
+        tokens = ['"' + w[:5] + '"*' if w.isalpha() and len(w) >= 5 else '"' + w + '"'
+                  for w in sorted(terms)[:48]]
+        rows = db.execute("SELECT rowid FROM snippets WHERE snippets MATCH ? ORDER BY rank,rowid",
+                          (" OR ".join(tokens),))
+        return {idx: rank for rank, (idx,) in enumerate(rows)}
+
+
+def semantic_ranks(encoder, prompt, parts, lexical):
+    # Bound first-turn latency on very large files. Cover the whole file
+    # lexically, then combine top matches and evenly spaced samples.
+    n = len(parts)
+    ids = list(range(n)) if n <= 128 else list(dict.fromkeys(
+        list(lexical)[:64] + [round(i * (n - 1) / 63) for i in range(64)]))
+    query = encoder.encode([prompt])[0]
+    scores = {}
+    for start in range(0, len(ids), 8):
+        batch = ids[start:start+8]
+        vectors = encoder.encode([parts[i][1] for i in batch])
+        for i, score in zip(batch, vectors @ query):
+            scores[i] = float(score)
+    return {idx: (rank, scores[idx]) for rank, idx in enumerate(
+        sorted(scores, key=scores.get, reverse=True)) if scores[idx] >= .30}
+
+
+def passages(req, root=None):
     files = req["files"]
     query = normalize(req["prompt"])
-    previous = normalize(req.get("previous") or "")
-    skip = STOP | set("please lutfen bana bu belge dosya file document what which can could give me this and for".split())
+    skip = STOP | set("please lutfen bana belge dosya file document which can could give me this and for".split())
 
     def terms(s):
-        return {w for w in re.findall(r"\w+", s) if w not in skip and len(w) > 1}
+        return {w for w in re.findall(r"\w+", s) if w not in skip and (len(w) > 1 or w.isdigit())}
 
     terms_now = terms(query)
-    hint = terms(previous) - terms_now
+    hint = terms(normalize(req.get("previous") or "")) - terms_now
     summary = any(w in query for w in ("ozet", "summar", "overview", "ana fikir", "genel bakis"))
+    identifiers = [w for w in re.findall(r"\w+(?:[-./]\w+)*", query) if any(c.isdigit() for c in w)]
+    exact = [re.compile(r"(?<!\w)" + re.escape(w) + r"(?!\w)") for w in identifiers]
+    encoder = None
+    if (root and not summary and os.getenv("MERGEN_RECALL") != "off"
+            and any("packed" in doc or len(doc["parts"]) > 1 for doc in files)
+            and (root / "model_quint8_avx2.onnx").is_file()):
+        try:
+            os.environ["RAYON_NUM_THREADS"] = "1"
+            os.environ["OPENBLAS_NUM_THREADS"] = "1"
+            encoder = Encoder(root)
+        except Exception:
+            pass  # Optional dependencies. BM25 remains available offline.
     chosen, extra = [], []
     for doc in files:
+        parts = unpack(doc)
+        texts = [normalize(text) for _, text in parts]
+        lexical = lexical_ranks(texts, terms_now)
+        semantic = {}
+        mode = "excerpt" if len(parts) == 1 else "summary" if summary else "keyword"
+        if encoder and len(parts) > 1:
+            try:
+                semantic = semantic_ranks(encoder, req["prompt"], parts, lexical)
+                mode = "hybrid" if len(parts) <= 128 else "sampled"
+            except Exception:
+                encoder = None
         ranked = []
-        for idx, (page, text) in enumerate(doc["parts"]):
-            words = terms(normalize(text))
-            stems = {word[:5] for word in words if len(word) >= 5 and word.isalpha()}
-            score = sum(6 if w.isdigit() else 3 for w in terms_now & words)
-            score += sum(1.7 for w in terms_now - words if w.isalpha() and w[:5] in stems)
-            score += .7 * len(words & hint)
-            if summary and idx in (0, len(doc["parts"]) - 1):
+        for idx, (page, text) in enumerate(parts):
+            # Reciprocal rank fusion with exact identifier matches taking priority.
+            score = 3 / (3 + lexical[idx]) if idx in lexical else 0
+            if idx in semantic:
+                rank, similarity = semantic[idx]
+                score += 3 * (0.65 + similarity) / (3 + rank)
+            score += 5 * sum(bool(pattern.search(texts[idx])) for pattern in exact)
+            if hint:
+                score += min(.45, .15 * len(terms(texts[idx]) & hint))
+            if summary and idx in (0, len(parts) - 1):
                 score += 2
-            ranked.append((score, idx, page, text))
+            ranked.append((score, idx, page, text, mode))
         ranked.sort(key=lambda item: -item[0])
+        if not summary:
+            ranked = rerank(ranked[:8], req["prompt"], encoder)
         chosen.append((doc, ranked[0]))
         extra.extend((doc, item) for item in ranked[1:3])
+        del parts, texts, lexical, ranked
+    chosen.sort(key=lambda pair: -pair[1][0])
     extra.sort(key=lambda pair: -pair[1][0])
     count = max(len(chosen), min(3 if summary else 2, len(chosen) + len(extra)))
-    chosen.extend(extra[:count-len(chosen)])
+    seen = {normalize(row[3]) for _, row in chosen}
+    for doc, row in extra:
+        if len(chosen) >= count:
+            break
+        if normalize(row[3]) not in seen:
+            chosen.append((doc, row))
+            seen.add(normalize(row[3]))
     result = []
     budget = 1100 - len(req["prompt"].encode())
-    for i, (doc, (_, idx, page, text)) in enumerate(chosen):
+    if len(files) > 1:
+        budget -= sum(len(doc["name"].encode()[:40]) + 3 for doc, _ in chosen)
+    for i, (doc, (_, idx, page, text, mode)) in enumerate(chosen):
         size = budget // (len(chosen) - i)
         # For long passages center the excerpt on the requested term.
         if len(text.encode()) > size:
             words = list(re.finditer(r"\w+", text))
-            matches = [m for m in words if normalize(m.group()) in terms_now]
+            matches = [m for pattern in exact if (m := pattern.search(normalize(text)))]
+            if not matches:
+                matches = [m for m in words if normalize(m.group()) in terms_now]
             if matches:
                 offset = len(text[:matches[0].start()].encode())
                 start = min(max(offset - size//3, 0), len(text.encode())-size)
@@ -58,7 +152,8 @@ def passages(req):
                 start = 0
             text = text.encode()[start:start+size].decode(errors="ignore")
         budget -= len(text.encode())
-        result.append({"name": doc["name"], "part": idx+1, "page":page, "text":text})
+        result.append({"mode":mode, "reranked":mode in ("hybrid","sampled","keyword"),
+                       "name": doc["name"], "part": idx+1, "page":page, "text":text})
     return result
 
 
@@ -89,12 +184,13 @@ def media(req, root):
     sys.path.insert(0, str(root / "documents"))
     if req["op"] == "extract":
         return read_attachment(req)
-    return passages(req)
+    return passages(req, root / "recall")
 
 
-request = json.load(sys.stdin)
-try:
-    result = media(request, Path(sys.argv[1]))
-except Exception:
-    result = {"error":"voiceMissing" if request["op"] == "dictate" else "invalidFile"}
-print(json.dumps(result, ensure_ascii=False))
+if __name__ == "__main__":
+    request = json.load(sys.stdin)
+    try:
+        result = media(request, Path(sys.argv[1]))
+    except Exception:
+        result = {"error":"voiceMissing" if request["op"] == "dictate" else "invalidFile"}
+    print(json.dumps(result, ensure_ascii=False))

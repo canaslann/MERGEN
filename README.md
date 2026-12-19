@@ -29,7 +29,7 @@ Already set up? Open **`MERGEN.exe`** in the project folder. If you just cloned 
 | To do this | In MERGEN |
 | --- | --- |
 | Dictate a message | Choose **Settings → Microphone**, test the input, then use the microphone in chat. Stop within 60 seconds, edit the draft and send it. |
-| Work with several files | Attach up to four files, each up to 8 MiB. Supported formats are TXT, MD, CSV, DOCX and text-based PDF. Long documents use selected excerpts. Scans need OCR first. |
+| Work with several files | Attach up to four files, each up to 40 MiB. Supported formats are TXT, MD, CSV, DOCX and text-based PDF. Long documents use selected excerpts. Scans need OCR first. |
 | Find an earlier decision | Press **Ctrl + K** to search conversations, or group related chats in **Projects**. |
 | Manage remembered details | Open **Personal memory** to review, edit or remove facts and toggle automatic capture. |
 | Open a compact window | Enable **Quick access** in Settings, then press **Ctrl + Alt + M** while MERGEN is running. |

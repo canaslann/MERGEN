@@ -61,7 +61,7 @@ impl App {
         let mut labels = Vec::new();
         for file in files {
             let key = file["key"].as_str().ok_or("invalidFile")?;
-            let doc = if file["parts"].is_array() {
+            let doc = if file["parts"].is_array() || file["packed"].is_string() {
                 if retain && !private {
                     snapshots.push((key.to_owned(), serde_json::to_string(file)?));
                 }
@@ -83,7 +83,20 @@ impl App {
             .as_array()
             .ok_or("invalidFile")?
             .iter()
-            .filter_map(|h| h["text"].as_str().map(|s| s.replace("<|", "< |")))
+            .filter_map(|h| {
+                let text = h["text"].as_str()?;
+                let passage = if files.len() > 1 {
+                    let name = h["name"].as_str()?;
+                    let mut end = name.len().min(40);
+                    while !name.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    format!("{} - {text}", &name[..end])
+                } else {
+                    text.to_owned()
+                };
+                Some(passage.replace("<|", "< |"))
+            })
             .collect();
         let session = self.load("qwen-fast")?.conversation()?;
         let start = Instant::now();

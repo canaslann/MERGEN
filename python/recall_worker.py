@@ -12,8 +12,8 @@ import unicodedata
 os.environ["RAYON_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 import numpy as np
-import onnxruntime as ort
-from tokenizers import Tokenizer
+if "MERGEN_RECALL_WORKER" not in globals():
+    from documents import Encoder
 
 
 def normalized(text):
@@ -52,29 +52,6 @@ def lexical(query_words, excerpt):
 def sensitive(excerpt):
     return re.search(r"@|<\||\d{7}|\b(password|sifre|parola|token|secret|iban|api key|gizli)",
                      normalized(excerpt))
-
-
-class Encoder:
-    def __init__(self, root):
-        self.tokenizer = Tokenizer.from_file(str(root / "tokenizer.json"))
-        self.tokenizer.enable_truncation(max_length=128)
-        self.tokenizer.enable_padding(pad_id=1, pad_token="<pad>")
-        opt = ort.SessionOptions()
-        opt.intra_op_num_threads = 2
-        opt.inter_op_num_threads = 1
-        opt.add_session_config_entry("session.intra_op.allow_spinning", "0")
-        self.model = ort.InferenceSession(str(root / "model_quint8_avx2.onnx"), opt,
-                                          providers=["CPUExecutionProvider"])
-        self.inputs = [item.name for item in self.model.get_inputs()]
-
-    def encode(self, texts):
-        batch = self.tokenizer.encode_batch(texts)
-        ids = np.array([item.ids for item in batch], dtype=np.int64)
-        mask = np.array([item.attention_mask for item in batch], dtype=np.int64)
-        feed = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
-        hidden = self.model.run(None, {name: feed[name] for name in self.inputs})[0]
-        pooled = np.sum(hidden * mask[:, :, None].astype(np.float32), axis=1)
-        return pooled / np.maximum(np.linalg.norm(pooled, axis=1, keepdims=True), 1e-9)
 
 
 def windows(text):

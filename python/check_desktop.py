@@ -1,6 +1,7 @@
 """Opt-in desktop bridge integration test. Never write to personal chat or memory databases."""
 import base64
 import json
+import os
 import sqlite3
 from contextlib import closing
 import subprocess
@@ -31,6 +32,16 @@ def check(home):
                                   ("Hakkımda ne biliyorsun?","memory"),("Show my chats","search")]:
                 assert send("chat",prompt=prompt)=={"action":action}
             assert not (home / "history.sqlite3").exists()
+            if os.getenv("MERGEN_TEST_SEMANTIC"):
+                policy = {"key":"rules", "name":"policy.pdf", "size":500, "parts":[
+                    [1,"Ofis her sabah saat dokuzda açılır."],
+                    [2,"Yemek kartı ödemeleri ay sonunda yapılır."],
+                    [3,"Çalışanların yıllık izin süresi 20 iş günüdür."],
+                    [4,"Toplantılar cuma günü yapılır."]]}
+                hit = send("chat",private=True,files=[policy],
+                           prompt="Senede kaç gün tatil yapabilirim?")["sources"][0]
+                assert hit["mode"] == "hybrid" and hit["page"] == 3, hit
+                print("Private hybrid search OK", hit)
             attachment = send("extract",name=path.name,key="sample",data=base64.b64encode(path.read_bytes()).decode())
             assert attachment["parts"][0][0]==1 and "KAVUN-78" in attachment["parts"][0][1]
             detail = send("chat",private=True,files=[attachment],prompt="Deneme kodu nedir?")

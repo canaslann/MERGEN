@@ -7,11 +7,39 @@ import unicodedata
 from contextlib import closing
 from pathlib import Path
 
-LIMIT = 8 * 1024 * 1024
+LIMIT = 40 * 1024 * 1024
 STOP = set("bir ve ile bana bu su icin mi nedir neydi nasil hangi ne zaman kac kadar kim nerede neler belgede gore nedir the is are in of to what when where how much was".split())
 
 
+class Encoder:
+    def __init__(self, root):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+        self.tokenizer = Tokenizer.from_file(str(root / "tokenizer.json"))
+        self.tokenizer.enable_truncation(max_length=128)
+        self.tokenizer.enable_padding(pad_id=1, pad_token="<pad>")
+        opt = ort.SessionOptions()
+        opt.intra_op_num_threads = 2
+        opt.inter_op_num_threads = 1
+        opt.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.model = ort.InferenceSession(str(root / "model_quint8_avx2.onnx"), opt,
+                                          providers=["CPUExecutionProvider"])
+        self.inputs = [item.name for item in self.model.get_inputs()]
+
+    def encode(self, texts):
+        import numpy as np
+        batch = self.tokenizer.encode_batch(texts)
+        ids = np.array([item.ids for item in batch], dtype=np.int64)
+        mask = np.array([item.attention_mask for item in batch], dtype=np.int64)
+        feed = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
+        hidden = self.model.run(None, {name: feed[name] for name in self.inputs})[0]
+        pooled = np.sum(hidden * mask[:, :, None].astype(np.float32), axis=1)
+        return pooled / np.maximum(np.linalg.norm(pooled, axis=1, keepdims=True), 1e-9)
+
+
 def normalize(value):
+    if value.isascii():
+        return value.lower()
     value = unicodedata.normalize("NFKD", value.casefold().replace("ı", "i"))
     return "".join(c for c in value if not unicodedata.combining(c))
 
@@ -19,9 +47,9 @@ def normalize(value):
 def pages(path, data=None):
     from io import BytesIO
     if data is None and (not path.is_file() or path.stat().st_size > LIMIT):
-        raise ValueError("Dosya bulunamadı veya 8 MiB sınırını aşıyor.")
+        raise ValueError("Dosya bulunamadı veya 40 MiB sınırını aşıyor.")
     if data is not None and len(data) > LIMIT:
-        raise ValueError("8 MiB")
+        raise ValueError("40 MiB")
     if path.suffix.lower() in (".txt", ".md", ".csv"):
         yield (path.read_bytes() if data is None else data).decode("utf-8-sig")
     elif path.suffix.lower() == ".pdf":
@@ -51,10 +79,13 @@ def pages(path, data=None):
 def chunks(path, data=None):
     total = 0
     for page, raw in enumerate(pages(path, data), 1):
-        total += len(raw)
-        if total > 2_000_000 or "\0" in raw:
+        total += len(raw.encode("utf8"))
+        if total > LIMIT or "\0" in raw:
             raise ValueError("Metin çok uzun veya geçersiz.")
-        body = " ".join(raw.split())
+        # Split bounded blocks so millions of short words do not become
+        # simultaneous Python string allocations on a large text import.
+        body = "".join(re.sub(r"\s+", " ", raw[i:i+65536])
+                       for i in range(0, len(raw), 65536)).strip()
         start = 0
         while start < len(body):
             end = min(start + 410, len(body))
@@ -136,6 +167,48 @@ def semantic_scores(db, question, encoder):
     return best
 
 
+def rerank(rows, question, encoder):
+    """Rescore a shortlist of (initial score, index, page, text, ...) tuples."""
+    if len(rows) < 2:
+        return rows
+    query = normalize(question)
+    tokens = set(re.findall(r"\w+", query))
+    topic = tokens - STOP
+    numeric = bool(tokens & {"when", "date", "deadline", "how", "cost", "price",
+                             "tarih", "tarihi", "zaman", "kac", "kadar", "fiyat", "miktari"})
+    ids = [re.compile(r"(?<!\w)" + re.escape(w) + r"(?!\w)")
+           for w in re.findall(r"\w+(?:[-./]\w+)*", query) if any(c.isdigit() for c in w)]
+    sentences = []
+    owners = []
+    for i, row in enumerate(rows):
+        fragments = re.split(r"(?<=[.?!;])\s+", row[3])
+        for fragment in fragments[:3]:
+            owners.append(i)
+            sentences.append(fragment)
+    best = [0.] * len(rows)
+    if encoder is not None:
+        try:
+            vectors = encoder.encode([question] + sentences)
+            for i, score in zip(owners, vectors[1:] @ vectors[0]):
+                best[i] = max(best[i], float(score))
+        except Exception:
+            best = [0.] * len(rows)
+
+    def score(pair):
+        i, row = pair
+        text = normalize(row[3])
+        words = set(re.findall(r"\w+", text))
+        coverage = len(words & topic) / max(1, len(topic))
+        # A repeated title or a copy of the question adds no answer evidence.
+        echo = bool(words and words <= tokens and len(words) >= 2)
+        value = numeric and any(w not in tokens and any(c.isdigit() for c in w) for w in words)
+        exact = sum(bool(p.search(text)) for p in ids)
+        return row[0] * .55 + best[i] + .45 * coverage + .35 * value + 4 * exact - 1.6 * echo
+
+    ordered = sorted(enumerate(rows), key=score, reverse=True)
+    return [(score(pair), *pair[1][1:]) for pair in ordered]
+
+
 def search(db, question, encoder=None):
     words = list(dict.fromkeys(w for w in re.findall(r"\w+", normalize(question))
                                if w not in STOP and (len(w) >= 2 or w.isdigit())))[:12]
@@ -154,15 +227,16 @@ def search(db, question, encoder=None):
     if encoder is not None and not any(c.isdigit() for c in question):
         for i, (score, idx) in enumerate(semantic_scores(db, question, encoder)):
             ranks[idx] = ranks.get(idx, 0) + score * 1.5 / (3 + i)
-    hits = []
-    for idx in sorted(ranks, key=ranks.get, reverse=True)[:2]:
+    candidates = []
+    for idx in sorted(ranks, key=ranks.get, reverse=True)[:8]:
         key, page, part, body, name = db.execute("""
             SELECT doc,page,part,body,path FROM parts JOIN docs ON doc=docs.id
             WHERE parts.rowid=?""", (idx,)).fetchone()
         path = Path(name)
         location = f"s. {page}, " if path.suffix.lower() == ".pdf" else ""
-        hits.append({"source": f"#{key} {path.name} ({location}parça {part})", "text": body})
-    return hits
+        candidates.append((3 * ranks[idx], idx, page, body, f"#{key} {path.name} ({location}parça {part})"))
+    rows = rerank(candidates, question, encoder)
+    return [{"source": row[4], "text": row[3]} for row in rows[:2]]
 
 
 def execute(home, op, arg, encoder=None):

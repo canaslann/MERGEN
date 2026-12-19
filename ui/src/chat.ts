@@ -1,5 +1,5 @@
-export type Attachment={name:string,key:string,size:number,parts?:[number,string][],busy?:boolean}
-export type Source={name:string,page:number,part:number,text:string}
+export type Attachment={name:string,key:string,size:number,parts?:[number,string][],packed?:string,busy?:boolean}
+export type Source={name:string,page:number,part:number,text:string,reranked?:boolean,mode?:'hybrid'|'sampled'|'keyword'|'summary'|'excerpt'}
 export type Metrics = {files?:Attachment[],sources?:Source[],id?:number, source?:number, unsaved?:boolean, tokens:number, ms:number, first:number, context:number, changed?:boolean}
 type Action = {action:'private'|'leave'|'new'|'search'|'memory'|'help'}
 export type Turn = {question:string,answer:string,meta?:Metrics,files?:Attachment[]}
@@ -21,6 +21,19 @@ export function rpc<T>(request:object|string, signal?:AbortSignal, append?:(text
   function run() {
     return new Promise<T>((resolve,reject)=>{
       if (!desktop || !host || signal?.aborted) return reject('network')
+      // Limit each WebView message. Wait for the host before sending the next part.
+      const limit=4*1024*1024
+      const body=typeof request==='object' && 'op' in request &&
+        (request.op==='extract'||request.op==='chat')?JSON.stringify(request):''
+      let offset=0
+      function post(){
+        if(body.length<=limit)return host!.postMessage(request)
+        let end=Math.min(offset+limit,body.length)
+        if(end<body.length && /[\uD800-\uDBFF]/.test(body[end-1]))end--
+        const part=body.slice(offset,end)
+        offset=end
+        host!.postMessage((end===body.length?'end:':'part:')+part)
+      }
       function cleanup(){
         host!.removeEventListener('message',receive)
         signal?.removeEventListener('abort',stop)
@@ -31,6 +44,7 @@ export function rpc<T>(request:object|string, signal?:AbortSignal, append?:(text
         reject('network')
       }
       function receive({data}:MessageEvent){
+        if(data.more && offset<body.length){post();return}
         if (data.done || data.error) {
           cleanup()
           if(data.error) reject(data.error)
@@ -40,7 +54,7 @@ export function rpc<T>(request:object|string, signal?:AbortSignal, append?:(text
       }
       host.addEventListener('message',receive)
       signal?.addEventListener('abort',stop)
-      host.postMessage(request)
+      post()
     })
   }
   const job=queue.then(run)

@@ -32,11 +32,23 @@ in a read-only archive with an option to delete individual chats.
 - **Kişisel hafıza** ekranında otomatik öğrenmeyi kapatabilir, kayıtları inceleyip
   düzenleyebilirsin. Bu ayar sohbet geçmişinin kaydedilmesini etkilemez.
 - Dosyaları sohbete sürükle, yapıştır veya ataçla seç. Her biri en fazla
-  8 MiB olan dört TXT, MD, CSV, DOCX veya metin tabanlı PDF ekleyebilirsin.
+  40 MiB olan dört TXT, MD, CSV, DOCX veya metin tabanlı PDF ekleyebilirsin.
   Takip soruları için ekler kutuda kalır. Çarpı düğmesi sonraki sorulardan
   çıkarır. Yerel metin kopyasını kaldırmak için kayıtlı sohbeti sil.
   Kaynaklar bölümünde modelin kullandığı kısa parçalar görünür. Uzun dosyalar
   için seçilen parçalar eksik olabilir. Belgeler panelindeki ortak dizin ayrıdır.
+- **Kaynaklar** bölümünde arama yöntemini görebilirsin. Çok bölümlü eklerde
+  kelime araması (BM25) ve kuruluysa çok dilli MiniLM birlikte çalışır.
+  Kod ve tarih eşleşmeleri önceliklidir. 128 bölümü aşan her dosyada kelime
+  araması tüm metni tarar. Anlam karşılaştırması en iyi 64 kelime eşleşmesini
+  ve dosyaya eşit aralıklarla dağılmış 64 bölümü kapsar. Bu seçim bazı
+  bilgileri kaçırabilir. Anlamsal arama kapalıysa kelime araması devam eder.
+  Tek bölümlü ekler doğrudan kullanılır. Özetler için başlangıç ve son
+  bölümlere öncelik verilir.
+  Arama sonucundaki ilk sekiz aday, soru ile cümlelerin benzerliğine,
+  anahtar sözcüklere ve tam kod eşleşmelerine göre yeniden sıralanır.
+  Soruyu tekrarlayan başlıklar daha düşük puan alır. Her dosyadan en
+  fazla 40 MiB UTF-8 metin çıkarılabilir. PDF sınırı 500 sayfadır.
 - **Ayarlar → Mikrofonu dene** aygıt adlarını ve ses düzeyini gösterir.
   Sohbet kutusundaki mikrofonla en fazla 60 saniye dikte yapabilirsin.
   Ses yerel olarak işlenir. Durdurduğunda metni düzenleyip kendin gönderirsin.
@@ -62,6 +74,20 @@ access or personal memory. Projects organize saved conversations in the
 desktop profile and share the same memory and document index. Removing a
 project keeps its chats. Drag files into chat, paste them or use the paperclip.
 Normal chats keep extracted text and citations with the chat until deletion.
+**Sources** shows how each excerpt was selected. Multi-section files use
+in-memory BM25 and, when installed, multilingual MiniLM. Exact codes and
+dates have priority. For files over 128 sections, BM25 covers all sections
+and semantic ranking considers the top 64 keyword hits and 64 evenly spaced
+samples. This can miss relevant text. Without MiniLM or with MERGEN_RECALL=off,
+keyword search still works. Single sections bypass ranking and summaries
+favor the beginning and end. The search index is discarded after each query.
+The second pass rescores up to eight candidates per attachment using sentence
+similarity when available, query coverage and exact identifiers. It downweights
+headings that repeat the question. The Documents panel uses the same scorer
+on up to eight candidates across the shared index. The extracted UTF-8 text
+limit is 40 MiB per file. PDFs can contain up to 500 pages.
+Run `python -X utf8 python/bench_rerank.py` with MiniLM installed to compare
+first and second pass rankings on eight illustrative questions.
 Use the separate Documents panel for shared indexing and unsaved questions.
 Dictation runs locally for up to 60 seconds and inserts editable text.
 Model selection affects the CLI default. Desktop conversations load qwen-fast.
@@ -90,6 +116,8 @@ engine session before running live tests.
     node test-desktop.mjs
 
 The Python integration test and desktop UI test use temporary history.
+Set `$env:MERGEN_TEST_SEMANTIC = '1'` before running the Python tests to
+include multilingual MiniLM checks with the installed model.
 Pass `--live` to `node test-desktop.mjs` for questions in both languages.
 The optional `--voice` check uses synthetic WAV fixtures in `target/desktop`.
 It expects `tr-test.wav` with a Turkish greeting containing “Merhaba” and

@@ -22,7 +22,16 @@ try{
   page.on('pageerror',e=>console.error(e))
   const send=data=>page.evaluate(data=>window.chrome.webview.dispatchEvent(new MessageEvent('message',{data})),data)
   createInterface({input:worker.stdout}).on('line',line=>void send(JSON.parse(line)))
+  let incoming=''
   await page.exposeFunction('post',data=>{
+    if(typeof data==='string' && data.startsWith('part:')){
+      incoming+=data.slice(5)
+      return send({more:true})
+    }
+    if(typeof data==='string' && data.startsWith('end:')){
+      data=JSON.parse(incoming+data.slice(4))
+      incoming=''
+    }
     if(typeof data==='string')return send({done:true,result:data==='document'?note:true})
     worker.stdin.write(JSON.stringify(data)+'\n')
   })

@@ -186,7 +186,7 @@ can be quoted. Relative paths start at the working directory.
 Requires Python 3 with SQLite FTS5. Supports UTF-8 TXT, Markdown, CSV,
 DOCX body text and optionally text PDFs with pypdf installed under
 `.tools/documents` (sibling of the engine directory). No automatic downloads
-or OCR. Limits are 8 MiB per file, 2 million extracted characters, 500 PDF
+or OCR. Limits are 40 MiB per file, 40 MiB of extracted UTF-8 text, 500 PDF
 pages and 320 UTF-8 bytes per query. Use trusted local files. Install the
 tested PDF reader from the repository root with
 `python -m pip install --target .tools/documents pypdf==7.4.2`.

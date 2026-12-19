@@ -9,6 +9,19 @@ from documents import execute
 
 
 class Documents(unittest.TestCase):
+    def test_reranking(self):
+        self.file.write_text("When is the meeting? " * 32 + "The meeting is on 12 May.", encoding="utf8")
+        self.ask("ekle", self.file)
+        self.assertIn("12 May", self.ask("ara", "When is the meeting?")["hits"][0]["text"])
+
+    def test_limit(self):
+        from documents import pages, LIMIT
+        self.assertEqual(LIMIT, 40 * 1024 * 1024)
+        with self.file.open("wb") as stream:
+            stream.truncate(LIMIT + 1)
+        with self.assertRaises(ValueError):
+            next(pages(self.file))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

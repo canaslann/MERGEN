@@ -15,6 +15,7 @@ sealed class MainWindow : Form
     readonly WebView2 view = new WebView2();
     readonly Timer idle = new Timer { Interval = 180000 };
     Process worker;
+    StringBuilder incoming;
     bool busy;
     readonly NotifyIcon tray = new NotifyIcon();
     bool shortcut;
@@ -187,6 +188,7 @@ sealed class MainWindow : Form
 
     void StopWorker()
     {
+        incoming = null;
         idle.Stop();
         var process = worker;
         worker = null;
@@ -236,8 +238,24 @@ sealed class MainWindow : Form
             }
             return;
         }
-        // A request may contain up to four extracted Unicode document snapshots.
-        if (request.Length > 64 * 1024 * 1024) { core.PostWebMessageAsJson("{\"error\":\"length\"}"); return; }
+        if (request.StartsWith("\"part:") || request.StartsWith("\"end:"))
+        {
+            bool last = request.StartsWith("\"end:");
+            string piece = args.TryGetWebMessageAsString();
+            if (incoming == null) incoming = new StringBuilder();
+            if (incoming.Length + piece.Length > 256 * 1024 * 1024)
+            {
+                incoming = null;
+                core.PostWebMessageAsJson("{\"error\":\"length\"}");
+                return;
+            }
+            int prefix = last ? 4 : 5;
+            incoming.Append(piece, prefix, piece.Length - prefix);
+            if (!last) { core.PostWebMessageAsJson("{\"more\":true}"); return; }
+            request = incoming.ToString();
+            incoming = null;
+        }
+        else if (request.Length > 64 * 1024 * 1024) { core.PostWebMessageAsJson("{\"error\":\"length\"}"); return; }
         idle.Stop();
         busy = true;
         Process current = worker;
@@ -291,17 +309,20 @@ sealed class MainWindow : Form
             await Task.Delay(250);
             await core.ExecuteScriptAsync(@"(()=>{
                 const dataTransfer = new DataTransfer();
-                dataTransfer.items.add(new File(['Toplantı yeri Ankara, salon numarası 736.'],'Toplantı.md'));
+                const note = 'Toplantı yeri Ankara, salon numarası 736.';
+                const prefix = 'Arşiv kaydı. '.repeat(70000);
+                const pad = 40*1024*1024-new TextEncoder().encode(prefix+note).length;
+                dataTransfer.items.add(new File([prefix,' '.repeat(pad),note],'Toplantı.md'));
                 window.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}));
                 const box=document.querySelector('textarea');
                 Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,
                     'Dosyaya göre toplantı hangi şehirde? Tek kelimeyle yanıtla.');
                 box.dispatchEvent(new Event('input',{bubbles:true}));
             })()");
-            for(int i=0;i<100;i++) {
+            for(int i=0;i<600;i++) {
                 await Task.Delay(150);
                 if (await core.ExecuteScriptAsync("!!document.querySelector('.fileCard') && !document.querySelector('.send').disabled")=="true") break;
-                if(i==99) throw new Exception("Attachment import failed");
+                if(i==599) throw new Exception("Attachment import failed");
             }
             await core.ExecuteScriptAsync("document.querySelector('.send').click()");
             for (int i=0; i<480; i++)

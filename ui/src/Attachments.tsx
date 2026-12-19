@@ -4,15 +4,15 @@ import {rpc,type Attachment,type Source} from './chat'
 import type {Language} from './languages'
 
 const texts={
-  tr:{attach:'Dosya ekle',drop:'Dosyaları buraya bırak',hint:'PDF, DOCX, TXT, MD veya CSV · En fazla 4 dosya, her biri 8 MB',
+  tr:{attach:'Dosya ekle',drop:'Dosyaları buraya bırak',hint:'PDF, DOCX, TXT, MD veya CSV · En fazla 4 dosya, her biri 40 MiB',
     reading:'Okunuyor…',remove:'Eki kaldır',sources:'Kaynaklar',page:'Sayfa',part:'Bölüm',active:'Bu sohbetin ekleri',again:'Tekrar kullan',
     emptyFile:'Metin bulunamadı. Taranmış PDF için önce OCR gerekiyor.',invalidFile:'Dosya okunamadı. Biçimi, boyutu ve şifre korumasını kontrol et.',
-    full:'Aynı anda en fazla 4 dosya kullanabilirsin.',duplicate:'Bu dosya zaten ekli.',unsupported:'Desteklenen biçimler PDF, DOCX, TXT, MD ve CSV.',large:'Dosya 8 MB sınırını aşıyor.',
+    full:'Aynı anda en fazla 4 dosya kullanabilirsin.',duplicate:'Bu dosya zaten ekli.',unsupported:'Desteklenen biçimler PDF, DOCX, TXT, MD ve CSV.',large:'Dosya 40 MiB sınırını aşıyor.',
     disabled:'Dosya eklemek için etkin bir sohbet aç ve yanıtın bitmesini bekle.'},
-  en:{attach:'Attach files',drop:'Drop files here',hint:'PDF, DOCX, TXT, MD or CSV · Up to 4 files, 8 MB each',
+  en:{attach:'Attach files',drop:'Drop files here',hint:'PDF, DOCX, TXT, MD or CSV · Up to 4 files, 40 MiB each',
     reading:'Reading…',remove:'Remove attachment',sources:'Sources',page:'Page',part:'Section',active:'Attached to this chat',again:'Use again',
     emptyFile:'No text found. Scanned PDFs need OCR first.',invalidFile:'Could not read file. Check the format, size and password protection.',
-    full:'You can attach up to 4 files at a time.',duplicate:'This file is already attached.',unsupported:'Supported formats are PDF, DOCX, TXT, MD and CSV.',large:'This file exceeds the 8 MB limit.',
+    full:'You can attach up to 4 files at a time.',duplicate:'This file is already attached.',unsupported:'Supported formats are PDF, DOCX, TXT, MD and CSV.',large:'This file exceeds the 40 MiB limit.',
     disabled:'Open an active chat and wait for the reply to finish before attaching files.'}
 }
 export function encode(blob:Blob){
@@ -30,6 +30,7 @@ export function useAttachments(lang:Language,enabled:boolean,blocked:boolean,foc
   const picker=useRef<HTMLInputElement>(null)
   const t=texts[lang]
   const active=useRef(files)
+  const imports=useRef(Promise.resolve())
   function update(next:Attachment[]){active.current=next;set(next)}
   function reset(next:Attachment[]=[]){update(next);warn('');show(false)}
   async function add(list:File[]){
@@ -38,11 +39,13 @@ export function useAttachments(lang:Language,enabled:boolean,blocked:boolean,foc
     for(const file of list){
       const name=file.name
       const problem=active.current.length>=4?t.full:!/\.(pdf|docx|txt|md|csv)$/i.test(name)?t.unsupported:
-        file.size>8*1024*1024?t.large:active.current.some(a=>a.name===name&&a.size===file.size)?t.duplicate:''
+        file.size>40*1024*1024?t.large:active.current.some(a=>a.name===name&&a.size===file.size)?t.duplicate:''
       if(problem){warn(name+' · '+problem);continue}
       const key=crypto.randomUUID()
       update([...active.current,{key,name,size:file.size,busy:true}])
-      void encode(file).then(data=>{
+      imports.current=imports.current.then(async()=>{
+        if(!active.current.some(a=>a.key===key))return
+        const data=await encode(file)
         if(!active.current.some(a=>a.key===key))return
         return rpc<Attachment>({op:'extract',key,name,data})
       }).then(result=>{
@@ -111,7 +114,11 @@ export function FileCards({files,language,remove,use}:{files:Attachment[],langua
 }
 export function Sources({sources,language}:{sources:Source[],language:Language}){
   const t=texts[language]
+  const labels=language==='tr'
+    ? {hybrid:'Hibrit arama',sampled:'Hibrit arama · seçili bölümler',keyword:'Kelime araması',summary:'Özet',excerpt:'Tek bölüm'}
+    : {hybrid:'Hybrid search',sampled:'Hybrid search · sampled sections',keyword:'Keyword search',summary:'Summary',excerpt:'Single section'}
   return <details className="sources"><summary>{t.sources} · {sources.length}</summary>
     {sources.map((s,i)=><section key={i}><b>[{i+1}] {s.name}</b> · {s.name.toLowerCase().endsWith('.pdf')?t.page+' '+s.page:t.part+' '+s.part}
+      {s.mode&&<small> · {labels[s.mode]}{s.reranked&&(language==='tr'?' · Yeniden sıralandı':' · Reranked')}</small>}
       <p>{s.text}</p></section>)}</details>
 }

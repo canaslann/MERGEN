@@ -29,7 +29,7 @@ Kurulum hazırsa proje klasöründeki **`MERGEN.exe`** dosyasına çift tıkla. 
 | İşlem | Nasıl yapılır? |
 | --- | --- |
 | Dikte | **Ayarlar → Mikrofon** bölümünden aygıtını seç ve dene. Sohbette mikrofon simgesine bas. 60 saniyeye kadar konuşabilir, ardından metni düzenleyip gönderebilirsin. |
-| Birden fazla dosya ekleme | Her biri en fazla 8 MiB olan dört TXT, MD, CSV, DOCX veya metin tabanlı PDF ekleyebilirsin. Uzun belgelerde seçilen bölümler kullanılır. Taranmış sayfalar için önce OCR gerekir. |
+| Birden fazla dosya ekleme | Her biri en fazla 40 MiB olan dört TXT, MD, CSV, DOCX veya metin tabanlı PDF ekleyebilirsin. Uzun belgelerde seçilen bölümler kullanılır. Taranmış sayfalar için önce OCR gerekir. |
 | Eski sohbetleri bulma | **Ctrl + K** ile ara. İlgili sohbetleri **Projeler** altında grupla. |
 | Hafızayı yönetme | **Kişisel hafıza** bölümünde kayıtları incele, düzenle veya sil. Otomatik öğrenmeyi buradan kapatabilirsin. |
 | Küçük pencere | Ayarlarda **Hızlı erişim** seçeneğini etkinleştir. MERGEN çalışırken **Ctrl + Alt + M** tuşlarına bas. |
