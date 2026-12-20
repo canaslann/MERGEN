@@ -455,6 +455,33 @@ impl App {
     }
 
     fn run(&mut self, req: &Value, op: &str) -> Result<Value> {
+        if op == "actionTurn" {
+            let prompt = req["prompt"].as_str().ok_or("history")?;
+            let answer = req["answer"].as_str().ok_or("history")?;
+            let mut meta = json!({"windows":true,"tokens":0,"ms":0,"first":0,"context":0});
+            if req["private"] == true
+                || mergen_core::off_the_record(prompt)
+                || req["sensitive"] == true
+            {
+                meta["unsaved"] = json!(true);
+                return Ok(meta);
+            }
+            let chats = self.normal()?;
+            chats.choice = None;
+            let db = chats.store.as_mut().ok_or("history")?;
+            if let Some(id) = req["id"].as_i64() {
+                db.select(id)?.ok_or("history")?;
+            } else {
+                db.new_chat()?;
+            }
+            let turn = mergen_core::history::Turn {
+                prompt: prompt.into(),
+                answer: answer.into(),
+                tokens: 0,
+            };
+            meta["id"] = json!(db.append_document(&turn, &meta.to_string(), &[])?);
+            return Ok(meta);
+        }
         match op {
             "extract"
                 if !self
@@ -590,7 +617,7 @@ fn main() -> Result<()> {
             Err(err) => {
                 let reason = err.to_string();
                 let code = match reason.as_str() {
-                    "folder" | "permission" | "length" | "duplicate" | "history"
+                    "changed" | "folder" | "permission" | "length" | "duplicate" | "history"
                     | "invalidFile" | "emptyFile" | "ocrUnavailable" | "voiceMissing"
                     | "noSpeech" | "fileQuestion" => reason.as_str(),
                     _ if reason.contains("çok uzun") => "length",

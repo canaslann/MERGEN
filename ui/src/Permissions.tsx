@@ -39,9 +39,9 @@ export function Permissions({tr}:{tr:boolean}){
       <button disabled={busy} className={data.paused?'':'danger'} onClick={()=>update('paused',data.paused?'no':'yes')}>
         {data.paused?(tr?'Araçları etkinleştir':'Enable tools'):(tr?'Tüm araçları durdur':'Stop all tools')}
       </button>
-      <small>{tr?'Ctrl+Shift+X etkin yanıtı ve kaydı da keser. Uygulamalar ve terminal henüz etkin değil.':'Ctrl+Shift+X also cancels replies and recording. Apps and terminal are not active yet.'}</small>
+      <small>{tr?'Ctrl+Shift+X etkin yanıtı ve kaydı da keser. Kapatma her zaman onay ister. Terminal yalnızca hostname ve whoami çalıştırır.':'Ctrl+Shift+X also cancels replies and recording. Closing an app always requires confirmation. Terminal only supports hostname and whoami.'}</small>
       <section className="scope">
-        <b>{tr?'Belge ve ek klasörü':'Document and attachment folder'}</b>
+        <b>{tr?'İzinli dosya klasörü':'Allowed file folder'}</b>
         <small>{data.root?data.root.replace(/^\\\\\?\\/,''):(tr?'Klasör sınırı yok':'No folder restriction')}</small>
         <button disabled={busy} onClick={choose}>{tr?'Klasör seç':'Choose folder'}</button>
         {data.root&&<><button disabled={busy} onClick={()=>{if(confirm(tr?'Klasör sınırı kaldırılsın mı?':'Remove folder restriction?'))void update('root','')}}>{tr?'Sınırı kaldır':'Remove limit'}</button>

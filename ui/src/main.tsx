@@ -1,3 +1,4 @@
+import {LocalFiles} from './LocalFiles'
 import {Permissions} from './Permissions'
 import {stopTools,copyText} from './chat'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -26,7 +27,7 @@ const icons = [Lightbulb, CodeXml, PenLine, Languages, TextAlignStart, ListCheck
 const locales = ['tr','en'] as const
 const historyKey = 'mergen.chats.v1'
 const mobile = matchMedia('(max-width: 760px)')
-type Panel = Page | 'projects' | 'actions' | 'settings' | 'search' | 'library' | 'model' | 'confirm'
+type Panel = Page | 'disk' | 'projects' | 'actions' | 'settings' | 'search' | 'library' | 'model' | 'confirm'
 type Preferences = {web?:WebMode,mode?:Mode,language:Language, mic?:string, name:string,tray?:boolean}
 const defaults: Preferences = {language:navigator.language.startsWith('tr') ? 'tr':'en', name:'Can'}
 
@@ -123,7 +124,7 @@ function App() {
   useEffect(()=>{if(!hasFiles)setAnalysis(undefined)},[hasFiles])
   const attachHint=tr?'Dosyaların hakkında bir soru sor…':'Ask about your files…'
   const stats = chat.turns.at(-1)?.meta
-  const titles={...t,...u,projects:language==='tr'?'Projeler':'Projects',confirm:t.confirm,actions:u.shortcuts}
+  const titles={...t,...u,disk:tr?'Dosya yöneticisi':'File manager',projects:language==='tr'?'Projeler':'Projects',confirm:t.confirm,actions:u.shortcuts}
   async function refresh(removeId?:number) {
     try {
       const rows=await rpc<{id:number,title:string,updated:string}[]>({op:removeId?'delete':'history',id:removeId})
@@ -316,7 +317,7 @@ function App() {
       const cmd=question.split(/\s/)[0].toLocaleLowerCase('tr')
       const pages:Record<string,Panel>={'/yardım':'help','/help':'help','/':'actions','/durum':'model','/status':'model',
         '/hafıza':'memory','/memory':'memory','/hatırla':'memory','/unut':'memory','/otomatik':'memory',
-        '/belge':'docs','/documents':'docs','/geçmiş':'search','/aç':'search','/history':'search',
+        '/dosyalar':'disk','/files':'disk','/belge':'docs','/documents':'docs','/geçmiş':'search','/aç':'search','/history':'search',
         '/hafiza':'memory','/hatirla':'memory','/remember':'memory','/forget':'memory','/auto':'memory',
         '/gecmis':'search','/list':'search','/ac':'search','/open':'search'}
       if(['/gizli','/private','/yeni','/new'].includes(cmd))return select(blank(),cmd==='/gizli'||cmd==='/private')
@@ -424,6 +425,7 @@ function App() {
             <button disabled={secret||!!pending} onClick={()=>open('projects')}><Folder/>{titles.projects}</button>
             <button disabled={secret||!!pending} onClick={()=>open('memory')}><Brain/>{u.memory}</button>
             <button disabled={secret||!!pending} onClick={()=>open('docs')}><Files/>{u.docs}</button>
+            <button disabled={!!pending||!!recording} onClick={()=>open('disk')}><Folder/>{titles.disk}</button>
             <button disabled={!!pending} onClick={()=>open('model')}><Cpu/>{u.model}</button>
           </>}
           <button onClick={()=>open('library')}><BookOpen/>{t.library}</button>
@@ -493,7 +495,7 @@ function App() {
                   <b>{progress.percent}%</b><progress value={progress.percent} max={100}/>
                   <small>{progress.total&&progress.phase==='scan'?(progress.done+' / '+progress.total+(tr?' parça · ':' parts · ')):''}{tr?'İptal için Esc':'Esc to cancel'}</small>
                 </div>}
-                <div className="answer">{answer?<Answer web={meta?.web} copy={t.copy} text={answer.replace(/\n\[Yanıt uzunluk sınırına ulaştı\.\]$/, '\n['+t.limit+']')}/>:progress?null:<small>{device?(tr?'Model yükleniyor… ':'Loading model… ')+device:t.loading}</small>}</div>
+                <div className="answer">{answer?meta?.windows?<div className="winResult">{answer}</div>:<Answer web={meta?.web} copy={t.copy} text={answer.replace(/\n\[Yanıt uzunluk sınırına ulaştı\.\]$/, '\n['+t.limit+']')}/>:progress?null:<small>{device?(tr?'Model yükleniyor… ':'Loading model… ')+device:t.loading}</small>}</div>
                 {meta?.web&&<WebSources web={meta.web} tr={tr} ms={meta.searchMs}/>}
                 {meta?.comparison&&meta.files?<ComparisonTable data={meta.comparison} files={meta.files} language={language} cached={meta.cached}/>:
                   meta?.sources&&<Sources question={question} sources={meta.sources} language={language} cached={meta.cached}/>}
@@ -502,7 +504,7 @@ function App() {
                   setCopied(i)
                   setTimeout(()=>setCopied(undefined),1600)
                 }}>{copied===i?<Check/>:<Copy/>}</button>
-                  {!secret&&!archived&&!meta?.unsaved&&(['edit','again','fork'] as const).map(kind=>{
+                  {!secret&&!archived&&!meta?.unsaved&&!meta?.windows&&(['edit','again','fork'] as const).map(kind=>{
                     const Icon=kind==='edit'?Pencil:kind==='again'?RotateCcw:GitBranch
                     return <button key={kind} className="icon" aria-label={actions[kind]}
                       title={text?(tr?'Önce taslağı gönder veya temizle':'Send or clear the draft first'):actions[kind]}
@@ -597,9 +599,10 @@ function App() {
         {project&&<button className="activeProject" onClick={()=>open('projects')}><Folder/>{projectItems.filter(p=>p.context).map(p=>p.name).join(', ')}</button>}
       </footer>
     </main>
-    <dialog ref={modal} onCancel={()=>setPanel(undefined)} className={desktop&&['docs','model','memory'].includes(panel||'')?'wide':''} aria-labelledby="panelTitle"  onClick={e=>{if(e.target===modal.current)setPanel(undefined)}}>
+    <dialog ref={modal} onCancel={()=>setPanel(undefined)} className={desktop&&['disk','docs','model','memory'].includes(panel||'')?'wide':''} aria-labelledby="panelTitle"  onClick={e=>{if(e.target===modal.current)setPanel(undefined)}}>
       <div className="panel">
         <h2 id="panelTitle">{panel && (titles[panel])}<button className="icon" aria-label={t.close} onClick={()=>setPanel(undefined)}><X/></button></h2>
+        {desktop&&panel==='disk'&&<LocalFiles tr={tr} settings={()=>open('settings')}/>}
         {desktop&&panel==='docs'&&<button className="soft" onClick={()=>window.dispatchEvent(new Event('mergen-emergency'))}>{tr?'Tüm araçları durdur':'Stop all tools'}</button>}
         {desktop&&(panel==='model'||panel==='docs'||panel==='memory'||panel==='help')&&<Workspace key={panel} page={panel} language={language} stats={stats}/>}
         {panel==='projects'&&<Projects language={language} items={projects} chats={saved} save={storeProjects} open={resume}/>}

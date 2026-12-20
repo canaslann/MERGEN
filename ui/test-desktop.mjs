@@ -3,7 +3,7 @@
 import {chromium} from 'playwright'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
-import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs'
+import {existsSync,mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {resolve,join} from 'node:path'
 import {once} from 'node:events'
@@ -12,7 +12,7 @@ const home=mkdtempSync(join(tmpdir(),'mergen-ui-'))
 const note=join(home,'Deneme.md')
 writeFileSync(note,'Teslim tarihi 24 Mayıs 2029. Referans KUZEY-18.')
 const worker=spawn(resolve('../target/release/examples/desktop_worker.exe'),[],{
-  cwd:resolve('..'),windowsHide:true,env:{...process.env,MERGEN_CHAT_HOME:home,MERGEN_GPU_BACKEND:'vulkan',OLLAMA_VULKAN:'true',CUDA_VISIBLE_DEVICES:'-1'},stdio:['pipe','pipe','inherit']
+  cwd:resolve('..'),windowsHide:true,env:{...process.env,MERGEN_CHAT_HOME:home,MERGEN_DESKTOP:home,MERGEN_GPU_BACKEND:'vulkan',OLLAMA_VULKAN:'true',CUDA_VISIBLE_DEVICES:'-1'},stdio:['pipe','pipe','inherit']
 })
 let browser
 try{
@@ -20,8 +20,14 @@ try{
   const page=await browser.newPage({locale:'tr-TR',viewport:{width:1320,height:810}})
   page.setDefaultTimeout(10000)
   page.on('pageerror',e=>console.error(e))
+  const appCalls=[]
   let reads=0
   const send=data=>{
+    if(data.result?.appAction){
+      appCalls.push([data.result.appAction,data.result.name])
+      data.result.status=data.result.appAction==='openApp'?'started':
+        data.result.name==='Epic Gamesi'?'background':data.result.name==='Paint'?'stillOpen':'closed'
+    }
     if(data.result?.clipboardRead){reads++;data.result.text='Pano denemesi'}
     return deliver(data)
   }
@@ -137,6 +143,21 @@ try{
   await click('Klasör seç')
   await permissions.getByText('Sınırı kaldır').waitFor()
   await click('Tamam')
+  await click('Dosya yöneticisi')
+  await page.locator('.diskRows button').filter({hasText:'Deneme.md'}).click()
+  await click('Önizle')
+  await page.locator('.localFiles pre').filter({hasText:'KUZEY-18'}).waitFor()
+  await click('Yeni metin')
+  await page.locator('.localFiles form input').fill('Notlar.txt')
+  await page.locator('.localFiles textarea').fill('Merhaba dünya')
+  await click('Onaya gönder')
+  await click('Reddet')
+  await page.locator('.localFiles [role=status]').filter({hasText:'iptal'}).waitFor()
+  await click('Onaya gönder')
+  await click('Bir kez izin ver')
+  await page.locator('.diskRows button').filter({hasText:'Notlar.txt'}).waitFor()
+  assert.equal(readFileSync(join(home,'Notlar.txt'),'utf8'),'Merhaba dünya')
+  await click('Kapat')
   await click('Dosya ekle')
   await page.locator('.fileCard:not(:has(.spin)) span[title="Deneme.md"]').waitFor()
   await page.locator('.attachAction:not([disabled])').waitFor()
@@ -148,6 +169,96 @@ try{
   await click('Tamam')
   await page.reload()
   await check('Yeni sohbet')
+  const say=async message=>{
+    const input=page.locator('textarea').first()
+    await input.fill(message)
+    await input.press('Enter')
+  }
+  const sentence="Masaüstünde Projeler adında bir klasör oluştur ve Not Defteri'ni aç"
+  await say(sentence)
+  await click('Reddet')
+  await page.locator('.winResult').filter({hasText:'Sonraki adımları'}).waitFor()
+  assert.equal(existsSync(join(home,'Projeler')),false)
+  assert.equal(appCalls.length,0)
+  await say(sentence)
+  await click('Bir kez izin ver')
+  await page.locator('.winResult').filter({hasText:'başlatma isteği'}).waitFor()
+  assert.equal(existsSync(join(home,'Projeler')),true)
+  assert.equal(await page.locator('dialog.panel[open]').count(),0)
+  await say('Spotify aç')
+  await page.locator('.winResult').filter({hasText:'Spotify için başlatma isteği'}).waitFor()
+  await say("Visual Studio Code'u kapat")
+  await click('Bir kez izin ver')
+  await page.locator('.winResult').filter({hasText:'Visual Studio Code penceresi kapandı'}).waitFor()
+  assert.deepEqual(appCalls,[['openApp','Not Defteri'],['openApp','Spotify'],['closeApp','Visual Studio Code']])
+  await say('microsoft edge i kapat')
+  await click('Bir kez izin ver')
+  await page.locator('.winResult').filter({hasText:'microsoft edge penceresi kapandı'}).waitFor()
+  await say('Epic Gamesi kapat')
+  await click('Bir kez izin ver')
+  await page.locator('.winResult').filter({hasText:'Uygulama hâlâ çalışıyor'}).waitFor()
+  await say('Paint kapat ve Spotify aç')
+  await click('Bir kez izin ver')
+  await page.locator('.winResult').filter({hasText:'Pencere hâlâ açık'}).waitFor()
+  assert.deepEqual(appCalls.slice(3),[['closeApp','microsoft edge'],['closeApp','Epic Gamesi'],['closeApp','Paint']])
+  await say('Masaüstünde Notlar.txt dosyasına "Yeni içerik" yaz')
+  await click('Bir kez izin ver')
+  await page.locator('.winResult').filter({hasText:'Dosya içeriğini değiştir'}).waitFor()
+  assert.equal(readFileSync(join(home,'Notlar.txt'),'utf8'),'Yeni içerik')
+  const action=async(message,expected,confirm=true)=>{
+    const before=await page.locator('.winResult').count()
+    await say(message)
+    if(confirm)await click('Bir kez izin ver')
+    const result=page.locator('.winResult').nth(before)
+    await result.waitFor()
+    assert.match(await result.innerText(),expected,message)
+  }
+  await action('masaüstüne boş dosya aç',/Yeni Dosya.txt/)
+  assert.equal(readFileSync(join(home,'Yeni Dosya.txt')).length,0)
+  await action('Masaüstüne boş bir dosya oluştur',/Yeni Dosya \(2\).txt/)
+  assert.equal(readFileSync(join(home,'Yeni Dosya (2).txt')).length,0)
+  await say('az önce oluşturduğun dosyayı sil')
+  await page.locator('dialog.panel').filter({hasText:'Yeni Dosya (2).txt'}).waitFor()
+  await click('Reddet')
+  await page.locator('.winResult').filter({hasText:'Geri Dönüşüm'}).first().waitFor()
+  assert.ok(existsSync(join(home,'Yeni Dosya (2).txt')))
+  await action('Masaüstüne bir klasör aç',/Yeni Klasör/)
+  assert.ok(existsSync(join(home,'Yeni Klasör')))
+  await action('Masaüstündeki dosyaları listele',/Notlar.txt/,false)
+  await action('Masaüstünde Notlar.txt dosyasını oku',/Yeni içerik/,false)
+  await action('Masaüstünde Notlar.txt dosyasını Projeler klasörüne kopyala',/Tamamlandı/)
+  assert.equal(readFileSync(join(home,'Projeler','Notlar.txt'),'utf8'),'Yeni içerik')
+  await action('Masaüstünde Projeler/Notlar.txt dosyasını Arşiv.txt olarak yeniden adlandır',/Tamamlandı/)
+  assert.equal(readFileSync(join(home,'Projeler','Arşiv.txt'),'utf8'),'Yeni içerik')
+  assert.equal(existsSync(join(home,'Projeler','Notlar.txt')),false)
+  await action('Masaüstünde Projeler/Arşiv.txt dosyasını Yeni Klasör klasörüne taşı',/Tamamlandı/)
+  assert.equal(existsSync(join(home,'Projeler','Arşiv.txt')),false)
+  assert.equal(readFileSync(join(home,'Yeni Klasör','Arşiv.txt'),'utf8'),'Yeni içerik')
+  await action('Masaüstünde Örnek adında bir dosya oluştur ve içine "İlk not" yaz',/Örnek.txt/)
+  assert.equal(readFileSync(join(home,'Örnek.txt'),'utf8'),'İlk not')
+  await action('Masaüstünde Örnek.txt dosyasına "!" ekle',/Tamamlandı/)
+  assert.equal(readFileSync(join(home,'Örnek.txt'),'utf8'),'İlk not!')
+  await action('Bilgisayarımın adını göster',/hostname · .+/)
+  await action('Kullanıcı adımı göster',/whoami · .+/)
+  await say('Masaüstünde Yeni Klasör/Arşiv.txt dosyasını sil')
+  await click('Reddet')
+  await page.locator('.winResult').filter({hasText:'Yeni Klasör/Arşiv.txt'}).filter({hasText:'Geri Dönüşüm'}).last().waitFor()
+  assert.ok(existsSync(join(home,'Yeni Klasör','Arşiv.txt')))
+  if(process.argv.includes('--recycle')){
+    const probe='MERGEN-silme-'+Date.now()+'.txt'
+    const content='Geri dönüşüm kontrolü'
+    const file=join(home,probe)
+    writeFileSync(file,content,{flag:'wx'})
+    const message='Masaüstündeki '+probe+' dosyasını sil'
+    await say(message)
+    await click('Reddet')
+    await page.locator('.winResult').filter({hasText:probe}).first().waitFor()
+    assert.equal(readFileSync(file,'utf8'),content)
+    await action(message,/Tamamlandı/)
+    assert.equal(existsSync(file),false)
+    console.log('Recycle probe: '+probe)
+  }
+  await click('Yeni sohbet')
   await click('Dikte')
   await page.locator('.recording meter').waitFor()
   await click('Duraklat')

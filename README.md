@@ -51,9 +51,25 @@ Already set up? Open **`MERGEN.exe`** in the project folder. If you just cloned 
 
 Use **Settings → Tools and permissions** to allow, ask or block web, documents, microphone and clipboard access. One-time prompts expire after two minutes. Removing a document from the index always requires confirmation.
 
-Choose a folder to restrict new imports, attachments and reindexing to that folder and its descendants. Use **Attach** when a folder is set. Existing copies and model files remain available. The desktop policy does not apply to the CLI. App launch and terminal settings are reserved for future tools.
+Choose a folder to restrict new imports, attachments and reindexing to that folder and its descendants. Use **Attach** when a folder is set. Existing copies and model files remain available. The desktop policy does not apply to the CLI. App launches default to direct access. Closing a window, writing files and running a terminal query still require confirmation. Explicit blocks and the global pause take precedence.
+
+## Ask in everyday language
+
+In desktop chat without attachments, try “Create a folder called Projects on my desktop and open Notepad” or “Close Visual Studio Code”. The desktop app recognizes Turkish and English patterns for up to six steps. A failed or denied step stops the rest. Earlier changes remain in place. Only the current user message can initiate a request.
+
+Launch requests use Windows AppsFolder, registered paths, local shortcuts and common installation directories. No executable picker is shown. Missing or ambiguous matches stop the launch. MERGEN checks whether the requested window closed and reports if the process is still running. It leaves save prompts alone. If a verified Epic Games Launcher is running without a main window, MERGEN offers a separate force-quit prompt with No selected by default. Force quitting can interrupt downloads or updates. Terminal requests are limited to hostname and whoami.
+
+“Create an empty file on my desktop” produces New File.txt with a numbered suffix when necessary. “Delete it” immediately afterward shows the exact file for approval before sending it to the Windows Recycle Bin.
+
+An explicit desktop location uses the Windows desktop directory and respects any configured folder boundary. Other paths are relative to the selected folder. File contents, directory listings and terminal results are excluded from chat history.
 
 Press **Ctrl+Shift+X** or click the shield to stop active work and recording. The pause survives restarts and permission resets. Select **Enable tools** to resume. Resetting permissions clears the folder limit. Activity history shows the last 20 of up to 100 local records without prompts, file paths or clipboard contents. Private chats skip this log.
+
+## Windows file manager
+
+Choose a folder in **Settings → Tools and permissions**, then open **File manager**. Browse supported documents, filter by name, create folders and preview or create UTF-8 TXT, MD and CSV files up to 256 KiB. Copy documents up to 40 MiB or move and rename them within the selected folder. Enter targets relative to the selected root, for example `Archive/Notes.txt`. Create the parent folder first and keep the original extension.
+
+Every write requires confirmation. Creation, copying and moving never overwrite existing files. Preview and edit UTF-8 text with a check for intervening changes. Supported documents on local fixed drives can be sent to the Windows Recycle Bin. Links and paths outside the selected folder are rejected. Confirmed changes persist on disk even in a private chat.
 
 ## What stays on your PC
 

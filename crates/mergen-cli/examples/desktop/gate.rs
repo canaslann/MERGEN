@@ -1,4 +1,6 @@
 use mergen_core::permissions::Permissions;
+#[path = "windows.rs"]
+mod windows;
 
 #[derive(Default)]
 struct Gate {
@@ -20,6 +22,9 @@ impl Gate {
         let op = operation.as_str();
         if let Some(obj) = req.as_object_mut() {
             obj.remove("_checked_path");
+            if reply.is_none() {
+                obj.remove("approvedRoot");
+            }
         }
         if op == "extract" {
             if let Some((grant, start, id)) = self.upload.take() {
@@ -33,9 +38,27 @@ impl Gate {
                 }
             }
         }
+        if windows::ACTIONS.contains(&op) && req["desktop"] == true && reply.is_none() {
+            req["approvedRoot"] = json!(windows::root_for(policy, &req)?);
+        }
         let prompt = req["prompt"].as_str().unwrap_or_default();
         let private = req["private"] == true || mergen_core::off_the_record(prompt);
         let tool = match op {
+            "openApp" | "closeApp" => {
+                let name = req["app"].as_str().ok_or("permission")?;
+                if name.trim().is_empty()
+                    || name.len() > 256
+                    || name.contains(['/', '\\', ':', '"', '|', '<', '>'])
+                    || name.chars().any(char::is_control)
+                {
+                    return Err("permission".into());
+                }
+                "apps"
+            }
+            "terminalInfo" if matches!(req["command"].as_str(), Some("hostname" | "whoami")) => {
+                "terminal"
+            }
+            "terminalInfo" => return Err("permission".into()),
             "permissions" => return policy.snapshot(),
             "toolResult" => {
                 policy.finish(
@@ -44,6 +67,7 @@ impl Gate {
                 )?;
                 return Ok(json!(true));
             }
+            op if windows::ACTIONS.contains(&op) => "files",
             "paste" => "clipboard",
             "webLink" => "web",
             "dictate" => {
@@ -79,7 +103,28 @@ impl Gate {
             _ => return app.run(&req, op),
         };
         if !policy.check(tool, op, reply, private)? {
+            if req["unnamed"] == true && matches!(op, "createFolder" | "createText") {
+                req["path"] = json!(windows::unnamed(policy, &req, op)?);
+            }
+            let description = json!(format!(
+                "{}\n{}{}{}",
+                req["approvedRoot"].as_str().unwrap_or(&policy.root()?),
+                req["path"].as_str().unwrap_or(""),
+                if let Some(to) = req["to"].as_str() {
+                    format!(" → {to}")
+                } else {
+                    String::new()
+                },
+                if let Some(content) = req["content"].as_str() {
+                    format!("\n\n{content}")
+                } else {
+                    String::new()
+                }
+            ));
             let detail = match op {
+                op if windows::ACTIONS.contains(&op) => &description,
+                "openApp" | "closeApp" => &req["app"],
+                "terminalInfo" => &req["command"],
                 "webLink" => &req["url"],
                 "extractPath" | "addFile" | "dropFile" => &req["arg"],
                 "attachment" | "extract" => &req["name"],
@@ -91,6 +136,19 @@ impl Gate {
             return Ok(challenge);
         }
         let id = if private { 0 } else { policy.last_id() };
+        if matches!(op, "openApp" | "closeApp") {
+            return Ok(json!({"appAction":op,"name":req["app"],"ticket":id,"tr":req["tr"]==true}));
+        }
+        if op == "terminalInfo" {
+            let result = windows::terminal(req["command"].as_str().ok_or("permission")?);
+            policy.finish(id, if result.is_ok() { "ok" } else { "failed" })?;
+            return result;
+        }
+        if windows::ACTIONS.contains(&op) {
+            let result = windows::run(policy, &req, op);
+            policy.finish(id, if result.is_ok() { "ok" } else { "failed" })?;
+            return result;
+        }
         if op == "paste" && req["text"] == true {
             return Ok(json!({"clipboardRead":true,"ticket":id}));
         }

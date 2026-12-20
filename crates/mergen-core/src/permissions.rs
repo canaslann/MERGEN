@@ -49,7 +49,7 @@ impl Permissions {
     fn mode(&self, tool: &str) -> Result<String> {
         let default = match tool {
             "paused" => "no",
-            "apps" | "terminal" => "ask",
+            "terminal" => "ask",
             _ if TOOLS.contains(&tool) => "allow",
             _ => return Err("permission".into()),
         };
@@ -123,7 +123,20 @@ impl Permissions {
             "cancel"
         } else if self.mode("paused")? != "no" || mode == "block" {
             "block"
-        } else if mode == "ask" || action == "dropFile" || matches!(tool, "apps" | "terminal") {
+        } else if mode == "ask"
+            || matches!(
+                action,
+                "editText"
+                    | "recycleDocument"
+                    | "closeApp"
+                    | "dropFile"
+                    | "createText"
+                    | "createFolder"
+                    | "copyDocument"
+                    | "moveDocument"
+            )
+            || tool == "terminal"
+        {
             if reply != Some(true) {
                 return Ok(false);
             }
@@ -184,6 +197,16 @@ mod tests {
         assert_eq!(p.snapshot().unwrap()["history"][0][4], "failed");
         p.set("reset", "").unwrap();
         assert!(p.root().unwrap().is_empty());
+    }
+    #[test]
+    fn launches_are_direct_but_close_remains_critical() {
+        let p = Permissions::open(Path::new(":memory:")).unwrap();
+        assert!(p.check("apps", "openApp", None, false).unwrap());
+        assert!(!p.check("apps", "closeApp", None, false).unwrap());
+        p.set("apps", "ask").unwrap();
+        assert!(!p.check("apps", "openApp", None, false).unwrap());
+        p.set("apps", "block").unwrap();
+        assert!(p.check("apps", "openApp", Some(true), false).is_err());
     }
     #[test]
     fn policy() {

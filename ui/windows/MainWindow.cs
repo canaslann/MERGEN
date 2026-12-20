@@ -176,15 +176,23 @@ sealed class MainWindow : Form
     }
     public sealed class ExternalResult {
         public string external { get; set; }
+        public bool tr { get; set; }
+        public string appAction { get; set; }
+        public string name { get; set; }
         public long ticket { get; set; }
     }
 
+    static readonly string TestDesktop=Path.Combine(Program.Root,"target","desktop-test-history","files-"+Guid.NewGuid().ToString("N"));
     static Process StartWorker()
     {
         var info = new ProcessStartInfo(Path.Combine(Program.Bundle, "desktop_worker.exe")) {
             WorkingDirectory = Program.Root, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8
         };
+        if(Program.Testing)Directory.CreateDirectory(TestDesktop);
+        info.EnvironmentVariables["MERGEN_DESKTOP"] = Program.Testing
+            ? TestDesktop
+            : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         info.EnvironmentVariables["MERGEN_GPU_BACKEND"] = "vulkan";
         info.EnvironmentVariables["OLLAMA_VULKAN"] = "true";
         info.EnvironmentVariables["CUDA_VISIBLE_DEVICES"] = "-1";
@@ -298,6 +306,14 @@ sealed class MainWindow : Form
                     catch (ExternalException) { }
                     line = json.Serialize(new {done=true, result=new {text, ticket=response.ticket}});
                 }
+                if (line.StartsWith("{\"done\":true,\"result\":{\"appAction\":", StringComparison.Ordinal))
+                {
+                    var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    var action = json.Deserialize<ExternalResponse>(line).result;
+                    var status = await DesktopApps.ExecuteAsync(this, action.appAction, action.name, action.tr, Program.Testing,active:()=>worker==current && !IsDisposed);
+                    if (worker != current || IsDisposed) return;
+                    line = json.Serialize(new {done=true, result=new {status, ticket=action.ticket}});
+                }
                 // Only a permission-checked worker response may open an external source.
                 if (line.StartsWith("{\"done\":true,\"result\":{\"external\":", StringComparison.Ordinal))
                 {
@@ -338,14 +354,56 @@ sealed class MainWindow : Form
         try
         {
             if (!args.IsSuccess) throw new Exception(args.WebErrorStatus.ToString());
+            if (await DesktopApps.ExecuteAsync(this,"openApp","Not Defteri",true,true)!="simulated")
+                throw new Exception("App resolution failed");
             await core.ExecuteScriptAsync("document.querySelector('header [lang=tr]').click()");
             await Task.Delay(250);
             var greeting = await core.ExecuteScriptAsync("document.querySelector('h1').innerText");
             if (!greeting.Contains("Merhaba")) throw new Exception("TR: " + greeting);
+            await core.ExecuteScriptAsync(@"(()=>{
+                const box=document.querySelector('textarea');
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,'masaüstüne boş dosya aç');
+                box.dispatchEvent(new Event('input',{bubbles:true}));
+            })()");
+            await Task.Delay(200);
+            await core.ExecuteScriptAsync("document.querySelector('.send').click()");
+            for(int i=0;i<120;i++){
+                await Task.Delay(100);
+                var created=await core.ExecuteScriptAsync(@"(()=>{
+                    const dialog=document.querySelector('dialog.panel[open]');
+                    if(dialog?.innerText.includes('Yeni Dosya.txt')) dialog.querySelector('.buttons button:last-child').click();
+                    return document.querySelector('.winResult')?.innerText.includes('Yeni Dosya.txt')||false;
+                })()");
+                if(created=="true")break;
+                if(i==119)throw new Exception("Empty desktop file did not complete");
+            }
+            var createdFile=new FileInfo(Path.Combine(TestDesktop,"Yeni Dosya.txt"));
+            if(!createdFile.Exists || createdFile.Length!=0)throw new Exception("Wrong desktop file");
+            await core.ExecuteScriptAsync("document.querySelector('nav button.new').click()");
+            await Task.Delay(250);
             await core.ExecuteScriptAsync("document.querySelector('header [lang=en]').click()");
             await Task.Delay(250);
             var hello = await core.ExecuteScriptAsync("document.querySelector('h1').innerText");
             if (!hello.Contains("Hello")) throw new Exception("EN: " + hello);
+            // Real WebView, protocol and OS catalog. Test mode never launches the resolved user app.
+            await core.ExecuteScriptAsync(@"(()=>{
+                const box=document.querySelector('textarea');
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,'Open Notepad');
+                box.dispatchEvent(new Event('input',{bubbles:true}));
+            })()");
+            await Task.Delay(200);
+            await core.ExecuteScriptAsync("document.querySelector('.send').click()");
+            for(int i=0;i<100;i++){
+                await Task.Delay(100);
+                var state=await core.ExecuteScriptAsync(@"(()=>{
+                    if(document.querySelector('dialog.panel[open]'))return false;
+                    return document.querySelector('.winResult')?.innerText.includes('TEST')||false;
+                })()");
+                if(state=="true")break;
+                if(i==99)throw new Exception("App action routing failed");
+            }
+            await core.ExecuteScriptAsync("document.querySelector('nav button.new').click()");
+            await Task.Delay(250);
             CompactMode(true);
             if (Width > 760) throw new Exception("Compact window");
             CompactMode(false);
@@ -386,7 +444,7 @@ sealed class MainWindow : Form
                 if (status == "null") continue;
                 if (!status.Contains("Ankara")) throw new Exception(status);
                 File.WriteAllText(Path.Combine(Program.Root,"target","desktop-test.txt"),
-                    greeting + " " + hello + " " + status);
+                    greeting + " " + hello + " " + status + " | Yeni Dosya.txt 0 bytes | app direct");
                 return;
             }
             throw new TimeoutException("No model reply");

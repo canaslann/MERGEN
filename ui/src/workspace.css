@@ -121,3 +121,21 @@ mark { background:#65522c; color:#ffedb5; border-radius:3px }
 
 .answer .webRef { display:inline; background:transparent; color:var(--accent); padding:0 2px; border:0; font:inherit; cursor:pointer }
 .answer .webRef:hover { text-decoration:underline }
+
+.localFiles { font-size:14px; overflow-wrap:anywhere }
+.localFiles fieldset { border:0; margin:0; padding:0; min-width:0 }
+.fileBar,.filePath,.diskRows button { display:flex; align-items:center; gap:8px }
+.fileBar { flex-wrap:wrap; margin:12px 0 }
+.filePath { border-radius:10px; background:#111317; padding:6px 12px; color:var(--sub) }
+.filePath span,.diskRows span { flex:1; min-width:0; overflow-wrap:anywhere }
+.filePath svg,.diskRows svg { color:var(--accent) }
+.localFiles input,.localFiles textarea { width:100%; padding:10px; border-radius:8px; border:1px solid #393e47 }
+.localFiles .filePath input { border:0 }
+.localFiles form { display:grid; gap:12px }
+.localFiles form input { margin-top:6px }
+.diskRows { max-height:32vh; overflow:auto; margin:8px 0 }
+.diskRows button { width:100%; text-align:left }
+.diskRows button[aria-pressed=true] { background:#203c36 }
+.localFiles pre { max-height:25vh; white-space:pre-wrap; overflow:auto; padding:12px; background:#111317; border-radius:10px }
+
+.winResult { white-space:pre-wrap; overflow-wrap:anywhere; max-height:55vh; overflow:auto }

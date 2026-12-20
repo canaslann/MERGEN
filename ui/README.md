@@ -217,3 +217,10 @@ The composer defaults to Auto. The desktop worker checks eligibility in
 Rebuild the worker after editing the embedded helper. Run
 `node test-desktop.mjs --web` after building the UI and worker for a live
 public search and saved-source check. Python search tests use mocked responses.
+
+
+### Windows actions
+
+The current typed message is parsed in src/intent.ts. Windows actions are executed serially in src/chat.ts. The desktop worker checks each operation and rechecks the permitted root. DesktopApps.cs resolves application names on the host. Recycle.cs is compiled beside the worker by windows/build.py and bundled with the release.
+
+Run node --experimental-strip-types test-intent.mjs and node test-desktop.mjs from ui. The latter uses an isolated desktop directory and a simulated app host. From the repository root run python -X utf8 python/check_permissions.py after building the worker. Add --recycle after packaging to exercise the Windows Recycle Bin with a disposable file. CheckApps.cs and DesktopApps.cs compile together as a separate Windows test executable with Microsoft.CSharp.dll. Use an empty output directory for the transparent window fixture.

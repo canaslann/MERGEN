@@ -55,7 +55,35 @@ Kurulum hazırsa proje klasöründeki **`MERGEN.exe`** dosyasına çift tıkla. 
 - **Ctrl+Shift+X** veya üst çubuktaki kalkan etkin yanıtı, yardımcı işlemleri ve kaydı durdurur. Durdurma uygulama yeniden açıldığında da geçerlidir. Ayarlardan **Araçları etkinleştir** ile devam et. İzinleri sıfırlamak klasör sınırını kaldırır ve durdurmayı korur.
 - **İşlem geçmişi** en son 20 kararı ve sonuçları gösterir. Profilde en fazla 100 kayıt saklanır. Bu kayıtlarda dosya yolu, soru veya pano içeriği bulunmaz. Gizli sohbetlerde yeni işlem kaydı tutulmaz.
 
-Bu ayarlar MERGEN masaüstüne uygulanır. Komut satırı ayrı çalışır. Terminal ve uygulama başlatma seçenekleri ileride kullanılacaktır.
+Bu ayarlar MERGEN masaüstüne uygulanır. Komut satırı ayrı çalışır. Uygulamalar varsayılan olarak onay sormadan açılır. Açıkça engellenmiş veya durdurulmuş araçlar çalışmaz. Pencere kapatma, dosya yazma, geri dönüşüme taşıma ve terminal işlemleri onay ister.
+
+## Windows ile doğal dilde çalışma
+
+Normal veya gizli sohbette, dosya eklemeden isteğini doğrudan yaz. Özel bir komut gerekmez.
+
+- “Masaüstünde Projeler adında bir klasör oluştur ve Not Defteri’ni aç.”
+- “Spotify’ı aç ve Visual Studio Code’u kapat.”
+- “Masaüstünde Plan adında bir metin dosyası oluştur.”
+- Masaüstünde Plan.txt dosyasına “Toplantı saat 14.00” yaz.
+- “Masaüstüne boş dosya aç.” Ardından “Az önce oluşturduğun dosyayı sil.”
+- “Plan.txt dosyasını Arşiv klasörüne taşı.”
+- “Bilgisayarımın adını göster.”
+
+İstekler Türkçe ve İngilizce cümle kalıplarıyla eşleştirilir. Tek iletide en fazla altı işlem çalışır. Adımlar sırayla onaylanır. Ret veya hata sonraki adımları durdurur. Önceden biten işlemler geri alınmaz. Bir mesajdaki model yanıtları, web sonuçları ve belge içerikleri işlem başlatamaz.
+
+Windows uygulama kataloğu, kayıtlı program yolları, yerel kısayollar ve yaygın kurulum dizinleri taranır. Açarken EXE seçimi gerekmez. Tek bir güvenilir eşleşme bulunamazsa uygulama açılmaz. “Microsoft Edge i kapat” ve “Epic Gamesi kapat” gibi isteklerde Türkçe ekler de tanınır. MERGEN kapatma isteğinden sonra pencerenin durumunu kontrol eder. Kaydetme sorularını kullanıcıya bırakır. Epic Games Launcher yalnızca arka planda kalırsa zorla kapatmadan önce ayrı onay ister. Bu işlem indirmeleri veya güncellemeleri kesebilir. Varsayılan yanıt Hayır’dır. Terminal yalnızca hostname ve whoami çalıştırır.
+
+İsimsiz boş metin dosyasının adı Yeni Dosya.txt olur. Ad doluysa Yeni Dosya (2).txt gibi boşta olan bir ad seçilir. Tek dosya oluşturduktan hemen sonra aynı sohbette “onu sil” diyebilirsin. Silme onay kartında dosyanın adını kontrol et.
+
+Masaüstü açıkça belirtilmişse Windows’un Masaüstü konumu kullanılır. Seçili klasör bu konumu kapsamıyorsa istek reddedilir. Konum belirtmediğinde izinli klasör kullanılır. Dosya okuma, düzenleme, listeleme ve terminal sonuçları sohbet geçmişine yazılmaz. Diğer isteklerin metni ve sonuçları normal sohbette geçmişe kaydedilir.
+
+## Windows dosya yöneticisi
+
+**Ayarlar → Araçlar ve Yetkiler → Klasör seç** ile çalışma klasörünü belirle. Ardından kenar çubuğundan **Dosya yöneticisi** bölümünü aç. **Belgeler** arama dizinini yönetir. Dosya yöneticisindeki işlemler doğrudan diske uygulanır.
+
+- Seçili klasörde ve alt klasörlerde desteklenen belgeleri ada göre filtreleyebilirsin. UTF-8 TXT, MD ve CSV dosyalarını önizleme ve oluşturma sınırı 256 KiB.
+- Bir belgeyi seçip **Kopyala** veya **Taşı veya adlandır** ile hedefi izinli klasöre göre yaz. Örneğin `Arşiv/Notlar.txt` için önce Arşiv klasörünü oluştur. Uzantıyı koru. Kopyalama sınırı 40 MiB.
+- Yazma işlemleri her seferinde onay ister. Oluşturma, taşıma ve kopyalama var olan bir hedefin üzerine yazmaz. Önizle → Düzenle ile metni değiştirebilirsin. Dosya bu sırada değişirse işlem iptal edilir. Geri dönüşüme taşı seçeneği yerel sabit disklerdeki desteklenen belgeler içindir. Bağlantılar ve klasör dışı yollar desteklenmez. Gizli sohbette onayladığın disk değişiklikleri kalıcıdır.
 
 ## Gizlilik
 

@@ -49,7 +49,11 @@ def build():
     sdk()
     icon()
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    recycle = ROOT / "target/release/examples/mergen_recycle.exe"
+    subprocess.run([compiler, "/nologo", "/target:winexe", "/platform:x64",
+                    "/out:" + str(recycle), ROOT / "ui/windows/Recycle.cs"], check=True)
     resources = {file.name:file for file in [
+        recycle,
         OUT / "Microsoft.Web.WebView2.Core.dll", OUT / "Microsoft.Web.WebView2.WinForms.dll",
         OUT / "WebView2Loader.dll", OUT / "LICENSE.txt", ROOT / "target/release/examples/desktop_worker.exe"
     ]}
@@ -57,10 +61,10 @@ def build():
         resources["web/" + Path(name).name] = ROOT / "ui" / name
     subprocess.run([
         compiler, "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/codepage:65001",
-        "/win32icon:mergen.ico", "/out:MERGEN.exe", "/reference:System.Web.Extensions.dll",
+        "/win32icon:mergen.ico", "/out:MERGEN.exe", "/reference:System.Web.Extensions.dll", "/reference:Microsoft.CSharp.dll",
         "/reference:Microsoft.Web.WebView2.Core.dll", "/reference:Microsoft.Web.WebView2.WinForms.dll",
         *[f"/resource:{file},{name}" for name,file in resources.items()],
-        ROOT / "ui/windows/Program.cs", ROOT / "ui/windows/MainWindow.cs"
+        ROOT / "ui/windows/Program.cs", ROOT / "ui/windows/MainWindow.cs", ROOT / "ui/windows/DesktopApps.cs"
     ], cwd=OUT, check=True)
     # Windows locks a running image against replacement, but allows renaming.
     app = ROOT / "MERGEN.exe"
