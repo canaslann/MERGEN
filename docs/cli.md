@@ -184,9 +184,11 @@ can be quoted. Relative paths start at the working directory.
 | `/belge sil 1` | Remove index entry 1 and keep the file |
 
 Requires Python 3 with SQLite FTS5. Supports UTF-8 TXT, Markdown, CSV,
-DOCX body text and optionally text PDFs with pypdf installed under
-`.tools/documents` (sibling of the engine directory). No automatic downloads
-or OCR. Limits are 40 MiB per file, 40 MiB of extracted UTF-8 text, 500 PDF
+DOCX body text and optionally PDFs with pypdf installed under
+`.tools/documents` (sibling of the engine directory). Windows OCR can read scans
+with installed English or Turkish language support. PNG, JPEG, WebP and BMP
+files up to 32 megapixels also require Pillow and NumPy. Nothing is downloaded
+when opening a file. Limits are 40 MiB per file, 40 MiB of extracted UTF-8 text, 500 PDF
 pages and 320 UTF-8 bytes per query. Use trusted local files. Install the
 tested PDF reader from the repository root with
 `python -m pip install --target .tools/documents pypdf==7.4.2`.

@@ -96,19 +96,33 @@ pub(crate) fn local(home: &Path, op: &str, arg: &str) -> io::Result<Value> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
+    use std::io::Write;
+    const SCRIPT: &str = concat!(
+        "WINDOWS_OCR = r'''",
+        include_str!("../../../python/windows_ocr.ps1"),
+        "'''\n",
+        include_str!("../../../python/visual_reader.py"),
+        "\n",
+        include_str!("../../../python/documents.py")
+    );
     let mut child = command
         .args([
             "-I",
             "-X",
             "utf8",
             "-c",
-            include_str!("../../../python/documents.py"),
+            &format!(
+                "import sys;exec(sys.stdin.buffer.read({}).decode('utf8'))",
+                SCRIPT.len()
+            ),
         ])
         .arg(engine.with_file_name("documents"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    serde_json::to_writer(child.stdin.take().unwrap(), &json!([home, op, arg]))?;
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(SCRIPT.as_bytes())?;
+    serde_json::to_writer(stdin, &json!([home, op, arg]))?;
     let output = child.wait_with_output()?;
     if !output.status.success() {
         return Err(io::Error::other("Python belge işlemi tamamlanamadı."));

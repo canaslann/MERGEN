@@ -32,7 +32,10 @@ in a read-only archive with an option to delete individual chats.
 - **Kişisel hafıza** ekranında otomatik öğrenmeyi kapatabilir, kayıtları inceleyip
   düzenleyebilirsin. Bu ayar sohbet geçmişinin kaydedilmesini etkilemez.
 - Dosyaları sohbete sürükle, yapıştır veya ataçla seç. Her biri en fazla
-  40 MiB olan dört TXT, MD, CSV, DOCX veya metin tabanlı PDF ekleyebilirsin.
+  40 MiB olan dört TXT, MD, CSV, DOCX, PDF, PNG, JPEG, WebP veya BMP ekleyebilirsin.
+  Windows OCR taranmış sayfalardan ve görsellerden metin çıkarır.
+  Basit renkli sütun grafiklerini görsel olarak eklediğinde sütunların tahmini boy sırasını görebilirsin.
+  Kayıtlı sohbetlerde ekin arama dizini de saklanır. Gizli sohbetlerde dizin diske yazılmaz.
   Takip soruları için ekler kutuda kalır. Çarpı düğmesi sonraki sorulardan
   çıkarır. Yerel metin kopyasını kaldırmak için kayıtlı sohbeti sil.
   Kaynaklar bölümünde modelin kullandığı kısa parçalar görünür. Uzun dosyalar
@@ -43,17 +46,35 @@ in a read-only archive with an option to delete individual chats.
   araması tüm metni tarar. Anlam karşılaştırması en iyi 64 kelime eşleşmesini
   ve dosyaya eşit aralıklarla dağılmış 64 bölümü kapsar. Bu seçim bazı
   bilgileri kaçırabilir. Anlamsal arama kapalıysa kelime araması devam eder.
-  Tek bölümlü ekler doğrudan kullanılır. Özetler için başlangıç ve son
-  bölümlere öncelik verilir.
+  Tek bölümlü ekler doğrudan kullanılır.
   Arama sonucundaki ilk sekiz aday, soru ile cümlelerin benzerliğine,
   anahtar sözcüklere ve tam kod eşleşmelerine göre yeniden sıralanır.
   Soruyu tekrarlayan başlıklar daha düşük puan alır. Her dosyadan en
   fazla 40 MiB UTF-8 metin çıkarılabilir. PDF sınırı 500 sayfadır.
+- **Tam belge analizi** için dosya ekle, seçeneği açıp sorunu gönder veya
+  **Özetle** ile bir taslak oluştur. İlerlemeyi sohbetten izleyebilirsin.
+  Esc veya durdurma düğmesi işlemi iptal eder ve taslağı geri getirir.
+  Çıkarılan metnin tamamı taranır. Başlıklar ve metin sırası kullanılarak
+  dosya başına en fazla 16 bölümden örnekler seçilir ve en fazla dört
+  kaynak grubu halinde birleştirilir. Özet ayrıntıları atlayabilir.
+  Numaralı kaynaklardan birini seçip ilgili bölümü açarak metni kontrol et.
+  Aynı kayıtlı sohbette aynı eklerle aynı soruyu tekrar gönderirsen
+  kaydedilen analiz kullanılır. Gizli sohbetler bu kayıtlara erişmez.
+- **Karşılaştır** seçeneği iki ila dört ekle görünür. Hazır soruyu gönderebilir
+  veya karşılaştırılacak konuyu yazabilirsin. Bir hücreye tıklayarak metnin
+  kaynağını kontrol et. Her dosyada en fazla 48 aday seçilir. Tabloda öncelikli
+  20 satır ve gerekirse henüz gösterilmeyen dosyalardan birer satır yer alır.
+  Farklı yazılan eşdeğer değerler farklı görünebilir. Eşleşme bulunamaması
+  ilgili bilginin belgede olmadığı anlamına gelmez.
 - **Ayarlar → Mikrofonu dene** aygıt adlarını ve ses düzeyini gösterir.
   Sohbet kutusundaki mikrofonla en fazla 60 saniye dikte yapabilirsin.
-  Ses yerel olarak işlenir. Durdurduğunda metni düzenleyip kendin gönderirsin.
+  **Ctrl + Shift + Space** kaydı başlatır veya durdurur. **Esc** iptal eder.
+  Duraklatılan süre sınıra dahil edilmez. MERGEN Türkçe ve İngilizce arasında
+  otomatik seçim yapar. Ses yerel olarak işlenir ve metin imlecin olduğu
+  yere eklenir. Göndermeden önce düzenleyebilir, son dikteyi geri alabilir
+  veya algılama belirsizse diğer sonucu deneyebilirsin.
 - **Model yöneticisi** kayıtlı modelleri ve bellek durumunu gösterir.
-  Model seçimi komut satırı varsayılanını değiştirir. Canlı sohbet qwen-fast kullanır.
+  Model seçimi komut satırı varsayılanını değiştirir. Otomatik modda sohbet için qwen-fast veya qwen-chat kullanılır. Resimler qwen-vision ile incelenir.
   Model yüklenirken NVIDIA ekran kartında 2.900 MiB'den az boş bellek varsa
   MERGEN işlemciyi kullanır. Boş bellek arttığında modeli bellekten çıkarıp
   yeniden yükleyerek ekran kartına dönebilirsin.
@@ -79,8 +100,17 @@ in-memory BM25 and, when installed, multilingual MiniLM. Exact codes and
 dates have priority. For files over 128 sections, BM25 covers all sections
 and semantic ranking considers the top 64 keyword hits and 64 evenly spaced
 samples. This can miss relevant text. Without MiniLM or with MERGEN_RECALL=off,
-keyword search still works. Single sections bypass ranking and summaries
-favor the beginning and end. The search index is discarded after each query.
+keyword search still works. Single sections bypass ranking.
+Saved chats store a compressed BM25 index with the extracted text and reuse
+MiniLM vectors for the fixed sample when available. Additional keyword hits
+are encoded on demand. Deleting the chat removes these snapshots. Private
+chats and unsaved turns build no persistent attachment index.
+
+Windows OCR uses installed Turkish and English recognizers on pages with
+no text or very little text and embedded images. Standalone images require
+Pillow and NumPy and are limited to 32 megapixels. With Vision installed, saved chats keep a JPEG copy up to 768 pixels on its longest side for follow-up questions. Private attachments stay in the session. In simple colored vertical bar charts with a shared
+baseline, the app estimates height order and associates nearby OCR labels.
+Check these against the original. When installed, Qwen3-VL also processes image pixels. Scanned PDFs still use OCR.
 The second pass rescores up to eight candidates per attachment using sentence
 similarity when available, query coverage and exact identifiers. It downweights
 headings that repeat the question. The Documents panel uses the same scorer
@@ -88,9 +118,38 @@ on up to eight candidates across the shared index. The extracted UTF-8 text
 limit is 40 MiB per file. PDFs can contain up to 500 pages.
 Run `python -X utf8 python/bench_rerank.py` with MiniLM installed to compare
 first and second pass rankings on eight illustrative questions.
+
+**Full document analysis** scans all extracted text. Toggle it before sending
+a question or choose **Summarize** to draft a request. The scan uses headings
+and document order to divide each file into up to 16 sections. It selects
+representative sentences and combines them into up to four citation groups
+across all files, using the local model for intermediate summaries as needed.
+The model receives condensed evidence and may miss details. Select a numbered
+source and expand a section to inspect its original passage. Progress is an
+estimate by stage. Stop or Esc restores the draft. Repeating an identical
+analysis on the same ordered attachments in a saved chat reuses the stored
+answer. Private and unsaved requests bypass this cache.
+
+**Compare** works with two to four chat attachments. Send the suggested
+question or specify a focus. MERGEN scans each file, keeps up to 48 candidate
+entries per file and aligns known bilingual labels, repeated text and related
+passages. Semantic pairing uses the optional MiniLM model. The table shows
+the top 20 rows plus a row for any file otherwise unrepresented. Select a
+cell to see the extracted passage. A missing match does not establish absence.
+Values are compared as written, without currency, unit or date conversion.
+The default summary for labeled fields quotes table values directly. Custom
+questions and free text use selected passages and the local chat model.
 Use the separate Documents panel for shared indexing and unsaved questions.
-Dictation runs locally for up to 60 seconds and inserts editable text.
-Model selection affects the CLI default. Desktop conversations load qwen-fast.
+Dictation runs locally for up to 60 seconds of active recording.
+Use **Ctrl + Shift + Space** to start or finish and **Esc** to cancel.
+Pause and resume from the composer. Detection compares Turkish and English
+independently of the menus. Check the draft before sending. Undo restores
+the previous draft, and Alternative switches between readings if the language
+is uncertain and a second transcript is available.
+Model selection affects the CLI default. The desktop header selects Auto, Fast (qwen-fast) or Thinking (qwen-chat).
+Image attachments use qwen-vision. Model switches can take several seconds.
+Project notes are bounded to about 316 UTF-8 bytes combined and may be shortened
+when the context is full. They only apply to regular text chats.
 When the NVIDIA memory check reports less than 2,900 MiB free at model load,
 chat uses the CPU. Unload and reload the model to check again.
 Quick access in Settings enables minimize-to-tray and Ctrl+Alt+M while running.
@@ -119,6 +178,12 @@ The Python integration test and desktop UI test use temporary history.
 Set `$env:MERGEN_TEST_SEMANTIC = '1'` before running the Python tests to
 include multilingual MiniLM checks with the installed model.
 Pass `--live` to `node test-desktop.mjs` for questions in both languages.
+Run `node test-desktop.mjs --analysis` separately for full analysis, source
+navigation, saved results and multi-section tests.
+Use `node test-desktop.mjs --compare` for the bilingual comparison table,
+filters, evidence view and saved results.
+From the repository root, run `python -X utf8 python/check_full_document.py`
+to verify intermediate summaries and progress on a synthetic 16-section file.
 The optional `--voice` check uses synthetic WAV fixtures in `target/desktop`.
 It expects `tr-test.wav` with a Turkish greeting containing “Merhaba” and
 `voice-test.wav` with an English sentence containing “local project”.
@@ -130,3 +195,25 @@ desktop controls. Build its worker with cargo build --release --offline
 --locked -p mergen-core --example ui_worker from the repository root,
 then run npm.cmd --prefix ui start. Run npm.cmd --prefix ui test for the
 browser checks. These tests require Chrome.
+
+### Image performance
+
+On Windows the desktop worker uses the bundled offline llama-server for
+Qwen3-VL. Its single slot can reuse the matching image prefix across follow-ups.
+The default limits image processing to 576 tokens per image. For small text or
+exact locations, enable **High detail** (**Yüksek ayrıntı**) to use the regular
+Ollama path. Switching paths reloads the model. The regular path also serves
+as a fallback when the fast runner is unavailable. The same 768-pixel
+attachment copy is used for both modes.
+
+Run `python -X utf8 python/check_image_speed.py` from the repository root to
+time a cold image question, a follow-up and a changed image with a temporary
+history. Timings include model loading but log file extraction separately.
+
+### Desktop web search
+
+The composer defaults to Auto. The desktop worker checks eligibility in
+`desktop/web.rs` before passing the current question to `python/web_search.py`.
+Rebuild the worker after editing the embedded helper. Run
+`node test-desktop.mjs --web` after building the UI and worker for a live
+public search and saved-source check. Python search tests use mocked responses.

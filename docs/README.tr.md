@@ -9,7 +9,9 @@
 
 ![MERGEN’in Türkçe ana ekranı ve sohbet araçları](images/home-tr.png)
 
-MERGEN, **Qwen3 4B Instruct** modelini bilgisayarında Ollama ile çalıştırır. Gerekli modelleri kurduktan sonra sohbet, dosya inceleme ve dikte için internet gerekmez. **TR / EN** düğmeleri menülerin dilini değiştirir. MERGEN her mesajın dilini ayrı değerlendirir.
+MERGEN, **Qwen3 4B Instruct** modelini bilgisayarında Ollama ile çalıştırır. Gerekli modelleri kurduktan sonra Web’i kapatarak çevrimdışı çalışabilirsin. **TR / EN** düğmeleri menülerin dilini değiştirir. MERGEN her mesajın dilini ayrı değerlendirir.
+
+Masaüstünde **Web · Otomatik** varsayılan olarak açıktır. MERGEN bilgi ve güncellik gerektiren soruları anahtar sözcüklerle belirler. Arama sırasında mevcut soru DuckDuckGo, Bing, Wikipedia veya Google Haberler’e gönderilebilir. Sohbet geçmişi, hafıza ve dosyalar gönderilmez. Gizli sohbetlerde ve ekli mesajlarda arama yapılmaz. Uygun kısa sorularda aramayı zorlamak için **Web · Her zaman**, hassas bilgi paylaşmadan önce **Web · Kapalı** seçeneğini kullan. Yanıtın altındaki kaynakları açıp alıntıları ve bağlantıları inceleyebilirsin. MERGEN en fazla beş herkese açık HTTPS sayfasına paralel bağlanıp ilgili bölümleri seçer. Yerel model en fazla üç kaynağı karşılaştırır. Yanıttaki numaraya tıklayarak alıntıyı inceleyebilirsin. Betik, üyelik veya oturum gerektiren sitelerde yalnızca arama özeti bulunabilir. Bu durumda kaynak ayrıca etiketlenir. Sayfa metni içeren ve anlık veri gerektirmeyen son arama üç dakika bellekte tutulabilir. Yeniden yanıt istediğinde arama yenilenir.
 
 ## İlk sohbet
 
@@ -28,19 +30,39 @@ Kurulum hazırsa proje klasöründeki **`MERGEN.exe`** dosyasına çift tıkla. 
 
 | İşlem | Nasıl yapılır? |
 | --- | --- |
+| Teklif veya sürüm karşılaştırma | İki ila dört belge ekle ve **Karşılaştır** seçeneğini aç. Aynı, farklı ve tek belgede bulunan değerleri filtrele. Kaynağı görmek için hücreye tıkla. |
+| Belgenin tamamını inceleme | Dosya ekleyip **Tam belge analizi** veya **Özetle** seçeneğini kullan. MERGEN çıkarılan metnin tamamını tarar ve seçilen bölümleri birleştirir. Numaralı kaynakları açarak ayrıntıları kontrol edebilir, **Esc** ile işlemi iptal edebilirsin. |
 | Dikte | **Ayarlar → Mikrofon** bölümünden aygıtını seç ve dene. Sohbette mikrofon simgesine bas. 60 saniyeye kadar konuşabilir, ardından metni düzenleyip gönderebilirsin. |
-| Birden fazla dosya ekleme | Her biri en fazla 40 MiB olan dört TXT, MD, CSV, DOCX veya metin tabanlı PDF ekleyebilirsin. Uzun belgelerde seçilen bölümler kullanılır. Taranmış sayfalar için önce OCR gerekir. |
+| Birden fazla dosya ekleme | Her biri en fazla 40 MiB olan dört TXT, MD, CSV, DOCX, PDF, PNG, JPEG, WebP veya BMP ekleyebilirsin. Kayıtlı sohbetler kendi arama dizinlerini tekrar kullanır. Sohbeti sildiğinde dizin de silinir. |
+| Tarama ve grafik okuma | MERGEN taranmış PDF ve ekran görüntülerini Windows'ta kurulu Türkçe ve İngilizce metin tanıma desteğiyle okur. Görsel dosyalarındaki basit renkli dikey sütunların boy sırasını tahmin eder. Etiketleri ve sayıları özgün görselden doğrula. Qwen3-VL kuruluysa resim ekleri otomatik olarak Görsel modunda incelenir. |
 | Eski sohbetleri bulma | **Ctrl + K** ile ara. İlgili sohbetleri **Projeler** altında grupla. |
 | Hafızayı yönetme | **Kişisel hafıza** bölümünde kayıtları incele, düzenle veya sil. Otomatik öğrenmeyi buradan kapatabilirsin. |
 | Küçük pencere | Ayarlarda **Hızlı erişim** seçeneğini etkinleştir. MERGEN çalışırken **Ctrl + Alt + M** tuşlarına bas. |
 | Performansı izleme | **Model yöneticisi** donanım kullanımını ve yanıt sürelerini gösterir. Model yüklenirken NVIDIA kartında 2.900 MiB’den az boş bellek varsa sohbet işlemciyi kullanır. |
 
+## Sohbet denetimleri
+
+- **Otomatik** mod karmaşık soruları Türkçe ve İngilizce ifadelerden belirler. **Hızlı** veya **Düşünme** modunu kendin de seçebilirsin. Resimli sorular **Görsel** modunu kullanır. Aynı anda tek sohbet modeli yüklenir.
+- Kayıtlı bir yanıtın altındaki **Düzenle ve dallandır**, **Yeniden yanıtla** ve **Buradan dallandır** seçenekleri özgün sohbeti korur. Önce taslağını gönder veya temizle.
+- **Kişisel hafıza** bölümünde tercihleri, ilişkileri ve hedefleri yönetebilirsin. **Projeler** bölümündeki kısa notlar o projedeki normal metin sohbetlerine eklenir. Gizli sohbetlerde kişisel hafıza ve proje notları kullanılmaz.
+- **Kaynaklar** içinde alıntılarda arama yapabilirsin. Dikte, Whisper Small kuruluysa onu, yoksa Base modelini kullanır.
+
+## Araç izinleri
+
+**Ayarlar → Araçlar ve Yetkiler** bölümünde web, dosyalar, mikrofon ve pano için bir izin seç. “Her seferinde sor” seçeneği yalnızca ekrandaki isteğe izin verir. Onay iki dakika içinde verilmezse istek iptal edilir. Dizinden kaldırma daima onay ister ve kaynak dosyayı silmez.
+
+- **Klasör seç** yeni belgeleri, ekleri ve yeniden dizinlemeyi o klasör ve alt klasörleriyle sınırlar. Ekleri **Dosya ekle** ile seç. Daha önce kaydedilmiş kopyalar ve model dosyaları bu sınırın dışındadır.
+- **Ctrl+Shift+X** veya üst çubuktaki kalkan etkin yanıtı, yardımcı işlemleri ve kaydı durdurur. Durdurma uygulama yeniden açıldığında da geçerlidir. Ayarlardan **Araçları etkinleştir** ile devam et. İzinleri sıfırlamak klasör sınırını kaldırır ve durdurmayı korur.
+- **İşlem geçmişi** en son 20 kararı ve sonuçları gösterir. Profilde en fazla 100 kayıt saklanır. Bu kayıtlarda dosya yolu, soru veya pano içeriği bulunmaz. Gizli sohbetlerde yeni işlem kaydı tutulmaz.
+
+Bu ayarlar MERGEN masaüstüne uygulanır. Komut satırı ayrı çalışır. Terminal ve uygulama başlatma seçenekleri ileride kullanılacaktır.
+
 ## Gizlilik
 
 > [!IMPORTANT]
-> Normal sohbetler, eklerden çıkarılan metinler, kişisel hafıza ve ortak belge dizini varsayılan olarak `data/sohbetler/` klasöründe **şifresiz** saklanır. Görüşmenin geçmişe ve hafızaya eklenmemesi için **Gizli sohbet** seçeneğini kullan.
+> Normal sohbetler, küçültülmüş resimler, eklerden çıkarılan metinler, kişisel hafıza ve ortak belge dizini varsayılan olarak `data/sohbetler/` klasöründe **şifresiz** saklanır. Görüşmenin geçmişe ve hafızaya eklenmemesi için **Gizli sohbet** seçeneğini kullan.
 
-- **Ekler** kayıtlı sohbete bağlıdır. Eki yazı kutusundan kaldırınca sonraki sorularda kullanılmaz. Sohbeti silince saklanan dosya metni ve kaynaklar da silinir.
+- **Ekler** kayıtlı sohbete bağlıdır. Eki yazı kutusundan kaldırınca sonraki sorularda kullanılmaz. Sohbeti silince saklanan görseller, dosya metni ve kaynaklar da silinir. Dallar kendi kopyalarını korur.
 - **Belgeler** ayrı bir ortak dizin kullanır. Buraya eklenen dosyaları aynı panelden kaldırabilirsin. Sohbeti silmek **Kişisel hafıza** kayıtlarını da silmez.
 - **Gizli sohbet** kayıtlı geçmişe, kişisel hafızaya ve ortak belge dizinine erişmez. Doğrudan eklediğin dosyalar oturumda kalır. Dikte sesi bilgisayarında işlenir.
 - **Tercihler ve projeler** `%LOCALAPPDATA%\MERGEN\profile` klasöründe tutulur. Projeler aynı hafızayı paylaşır.
@@ -83,6 +105,16 @@ Sonraki açılışlarda proje klasöründeki `MERGEN.exe` dosyasına çift tıkl
 İhtiyacın olan komut gruplarını uygulamanın kullandığı Python ile çalıştır. MERGEN, Python’u yalıtılmış modda başlatır. Yalnızca kullanıcı hesabına kurulan paketlere erişemez.
 
 ```powershell
+# Thinking + Vision / Düşünme ve Görsel
+$env:MERGEN_HOME = Join-Path $PWD 'data\engine-test'
+python scripts/setup_engine.py --with-chat
+$chat = Get-Content .tools\ollama\chat-model.json -Raw -Encoding UTF8 | ConvertFrom-Json
+.\target\release\mergen.exe model add qwen-chat "$($chat.path)"
+python -m pip install numpy Pillow
+python scripts/setup_vision.py
+$vision = Get-Content .tools\ollama\vision-model.json -Raw -Encoding UTF8 | ConvertFrom-Json
+.\target\release\mergen.exe model add qwen-vision "$($vision.path)"
+
 # PDF
 python -m pip install --target .tools/documents pypdf==7.4.2
 

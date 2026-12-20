@@ -1,3 +1,4 @@
+import {copyText} from './chat'
 import {useEffect,useState} from 'react'
 import {Check,Copy,Volume2,VolumeX} from 'lucide-react'
 import type {Language} from './languages'
@@ -6,15 +7,32 @@ function Code({block,copy}:{block:string,copy:string}){
   const [ok,done]=useState(false)
   const body=block.replace(/^[a-zA-Z0-9#+._-]*\r?\n/,'')
   return <pre><button className="icon" title={copy} aria-label={copy} onClick={async()=>{
-    await navigator.clipboard.writeText(body);done(true);setTimeout(()=>done(false),1600)
+    if(!await copyText(body))return
+    done(true);setTimeout(()=>done(false),1600)
   }}>{ok?<Check/>:<Copy/>}</button><code>{body}</code></pre>
 }
 
 // Render only text, emphasis and fenced code. No raw HTML or external resources.
-export function Answer({text,copy}:{text:string,copy:string}){
+export function Answer({text,copy,web}:{text:string,copy:string,web?:import('./chat').WebResult}){
+  function cite(part:string,j:number){
+    if(!web)return part
+    return <span key={j}>{part.split(/(\[\d+\])/g).map((token,k)=>{
+      if(k%2===0)return token
+      const index=Number(token.slice(1,-1))-1
+      const item=web?.items[index]
+      if(!item)return null
+      return <button key={k} className="webRef" title={item.title} onClick={e=>{
+        const source=e.currentTarget.closest('article')?.querySelectorAll<HTMLDetailsElement>('.webSources details')[index]
+        if(!source)return
+        source.open=true
+        source.querySelector('summary')?.focus({preventScroll:true})
+        source.scrollIntoView({block:'nearest'})
+      }}>{token}</button>
+    })}</span>
+  }
   return <>{text.split('```').map((block,i)=>i%2?<Code key={i} block={block} copy={copy}/>:
     <span key={i}>{block.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part,j)=>
-      j%2?(part.startsWith('`')?<code key={j}>{part.slice(1,-1)}</code>:<b key={j}>{part.slice(2,-2)}</b>):part)}</span>)}</>
+      j%2?(part.startsWith('`')?<code key={j}>{part.slice(1,-1)}</code>:<b key={j}>{part.slice(2,-2)}</b>):cite(part,j))}</span>)}</>
 }
 
 export function ReadAloud({language,answer}:{language:Language,answer:string}){

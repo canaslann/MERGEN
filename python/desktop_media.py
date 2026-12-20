@@ -1,6 +1,5 @@
 """Desktop-only in-memory extraction, passage selection and local voice input."""
 import base64
-import math
 import os
 import zlib
 
@@ -13,11 +12,27 @@ if "MERGEN_RECALL_WORKER" not in globals():
 
 def read_attachment(req):
     path = Path(req["name"])
-    data = base64.b64decode(req.pop("data"), validate=True)
-    parts = list(chunks(path, data))
+    if "_checked_path" in req:
+        source = Path(req.pop("_checked_path"))
+        if source.resolve(strict=True) != source or not source.is_file():
+            raise ValueError("invalidFile")
+        with source.open("rb") as stream:
+            data = stream.read(40 * 1024 * 1024 + 1)
+        if len(data) > 40 * 1024 * 1024:
+            raise ValueError("invalidFile")
+    else:
+        data = base64.b64decode(req.pop("data"), validate=True)
+    info = {"_vision": req.get("_vision", False)}
+    try:
+        parts = list(chunks(path, data, info))
+    except ValueError as exc:
+        if str(exc).startswith("Windows OCR"):
+            return {"error": "ocrUnavailable"}
+        raise
     if not parts:
         return {"error": "emptyFile"}
-    result = {"name":path.name, "size":len(data), "key":req["key"]}
+    info.pop("_vision", None)
+    result = {**info, "name":path.name, "size":len(data), "key":req["key"]}
     if len(parts) > 2048:
         payload = json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode()
         result["packed"] = base64.b64encode(zlib.compress(payload, 1)).decode()
@@ -36,14 +51,56 @@ def unpack(doc):
     return json.loads(data)
 
 
-def lexical_ranks(texts, terms):
+def populate_fts(db, texts):
+    db.execute("CREATE VIRTUAL TABLE snippets USING fts5(body,content='')")
+    db.executemany("INSERT INTO snippets(rowid,body) VALUES (?,?)", enumerate(texts))
+    db.commit()
+
+
+def sample_ids(n):
+    return list(range(n)) if n <= 128 else [round(i * (n - 1) / 63) for i in range(64)]
+
+
+def build_index(doc, root):
+    parts = unpack(doc)
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("PRAGMA temp_store=MEMORY")
+        populate_fts(db, (normalize(text) for _, text in parts))
+        index = {"version": 1, "fts": base64.b64encode(zlib.compress(db.serialize(), 1)).decode()}
+    if len(parts) > 1 and os.getenv("MERGEN_RECALL") != "off" and (root / "model_quint8_avx2.onnx").is_file():
+        try:
+            os.environ["RAYON_NUM_THREADS"] = "1"
+            encoder = Encoder(root)
+            ids = sample_ids(len(parts))
+            buffers = []
+            for start in range(0, len(ids), 8):
+                batch = [parts[i][1] for i in ids[start:start+8]]
+                buffers.append(encoder.encode(batch).astype("<f2").tobytes())
+            index["minilm"] = base64.b64encode(b"".join(buffers)).decode()
+        except Exception:
+            pass  # Keep the lexical index even when the optional encoder fails.
+    return index
+
+
+def lexical_ranks(texts, terms, index=None):
     # The shared Documents database must never receive a chat attachment.
     if not terms:
         return {}
     with closing(sqlite3.connect(":memory:")) as db:
         db.execute("PRAGMA temp_store=MEMORY")
-        db.execute("CREATE VIRTUAL TABLE snippets USING fts5(body)")
-        db.executemany("INSERT INTO snippets(rowid,body) VALUES (?,?)", enumerate(texts))
+        if index and index.get("version") == 1:
+            try:
+                stream = zlib.decompressobj()
+                raw = stream.decompress(base64.b64decode(index["fts"], validate=True), LIMIT * 6)
+                if not stream.eof:
+                    raise ValueError("Index too large")
+                db.deserialize(raw)
+                db.execute("PRAGMA trusted_schema=OFF")
+                db.execute("SELECT rowid FROM snippets LIMIT 1")
+            except (KeyError, AttributeError, sqlite3.Error, ValueError, zlib.error):
+                return lexical_ranks(texts, terms)
+        else:
+            populate_fts(db, texts)
         tokens = ['"' + w[:5] + '"*' if w.isalpha() and len(w) >= 5 else '"' + w + '"'
                   for w in sorted(terms)[:48]]
         rows = db.execute("SELECT rowid FROM snippets WHERE snippets MATCH ? ORDER BY rank,rowid",
@@ -51,14 +108,24 @@ def lexical_ranks(texts, terms):
         return {idx: rank for rank, (idx,) in enumerate(rows)}
 
 
-def semantic_ranks(encoder, prompt, parts, lexical):
+def semantic_ranks(encoder, prompt, parts, lexical, index=None):
     # Bound first-turn latency on very large files. Cover the whole file
     # lexically, then combine top matches and evenly spaced samples.
     n = len(parts)
-    ids = list(range(n)) if n <= 128 else list(dict.fromkeys(
-        list(lexical)[:64] + [round(i * (n - 1) / 63) for i in range(64)]))
+    ids = sample_ids(n)
     query = encoder.encode([prompt])[0]
     scores = {}
+    if index and index.get("version") == 1 and index.get("minilm"):
+        import numpy as np
+        try:
+            raw = base64.b64decode(index["minilm"], validate=True)
+            matrix = np.frombuffer(raw, dtype="<f2").reshape(len(ids), len(query))
+            scores = dict(zip(ids, map(float, matrix @ query)))
+        except ValueError:
+            pass
+    if n > 128:
+        ids = list(dict.fromkeys(list(lexical)[:64] + ids))
+    ids = [i for i in ids if i not in scores]
     for start in range(0, len(ids), 8):
         batch = ids[start:start+8]
         vectors = encoder.encode([parts[i][1] for i in batch])
@@ -95,12 +162,12 @@ def passages(req, root=None):
     for doc in files:
         parts = unpack(doc)
         texts = [normalize(text) for _, text in parts]
-        lexical = lexical_ranks(texts, terms_now)
+        lexical = lexical_ranks(texts, terms_now, doc.get("index"))
         semantic = {}
         mode = "excerpt" if len(parts) == 1 else "summary" if summary else "keyword"
         if encoder and len(parts) > 1:
             try:
-                semantic = semantic_ranks(encoder, req["prompt"], parts, lexical)
+                semantic = semantic_ranks(encoder, req["prompt"], parts, lexical, doc.get("index"))
                 mode = "hybrid" if len(parts) <= 128 else "sampled"
             except Exception:
                 encoder = None
@@ -157,9 +224,56 @@ def passages(req, root=None):
     return result
 
 
+def speech_audio(samples):
+    """Remove DC and long quiet margins while preserving soft consonants."""
+    import numpy as np
+    if len(samples) < 4000:
+        return None
+    audio = samples.astype(np.float32) / 32768
+    audio -= audio.mean()
+    frames = audio[:len(audio)//320*320].reshape(-1, 320)
+    rms = np.sqrt(np.mean(frames ** 2, axis=1))
+    # Require more than a click. Keep 240 ms on either side of detected speech.
+    threshold = max(.00055, float(np.percentile(rms, 95)) * .045)
+    active = np.flatnonzero(rms >= threshold)
+    if len(active) < 6:
+        return None
+    start = max(0, (active[0]-12)*320)
+    stop = (active[-1]+13)*320
+    audio = audio[start:stop]
+    gain = min(24., .85 / max(.001, float(np.abs(audio).max())))
+    return np.pad(audio * gain, (1600, 3200))
+
+
+def transcribe_speech(engine, audio):
+    # Short clips can rank an unrelated language first. Compare the two
+    # supported spoken languages independently of the menu language.
+    _, scores = engine.auto_detect_language(audio)
+    primary, other = sorted(("tr", "en"), key=scores.get, reverse=True)
+
+    def decode(language):
+        segments = engine.transcribe(audio, language=language, translate=False)
+        return " ".join(s.text.strip() for s in segments if s.text.strip()).strip()
+
+    text = decode(primary)
+    alternative = ""
+    if not text or scores[primary] < .60 or scores[other] > .20:
+        alternative = decode(other)
+    if not text:
+        text, alternative, primary = alternative, "", other
+    if not text:
+        return {"error":"noSpeech"}
+    result = {"text":text, "language":primary}
+    if alternative and alternative.casefold() != text.casefold():
+        result["alternative"] = alternative
+    return result
+
+
 def dictation(req, root):
     # Never let the inference library download a missing model.
-    model = root / "ggml-base.bin"
+    model = root / "ggml-small.bin"
+    if not model.is_file():
+        model = root / "ggml-base.bin"
     if not model.is_file():
         return {"error": "voiceMissing"}
     sys.path.insert(0, str(root))
@@ -168,21 +282,49 @@ def dictation(req, root):
     samples = np.frombuffer(base64.b64decode(req["data"], validate=True), dtype="<i2")
     if len(samples) > 16000 * 65:
         return {"error": "length"}
-    audio = samples.astype(np.float32) / 32768
-    if len(audio) < 4000 or not math.isfinite(float(audio.max())) or np.max(np.abs(audio)) < .005:
-        return {"error": "noSpeech"}
-    engine = Model(str(model), language="auto", n_threads=4,
+    audio = speech_audio(samples)
+    if audio is None:
+        return {"error":"noSpeech"}
+    engine = Model(str(model), params_sampling_strategy=1, no_context=True, n_threads=4,
                    print_progress=False, print_realtime=False, print_timestamps=False,
                    redirect_whispercpp_logs_to=None)
-    text = " ".join(segment.text.strip() for segment in engine.transcribe(audio)).strip()
-    return {"text":text} if text else {"error":"noSpeech"}
+    return transcribe_speech(engine, audio)
 
 
 def media(req, root):
+    if req["op"] == "web":
+        if "MERGEN_RECALL_WORKER" not in globals():
+            from web_search import web_search as search_web
+        else:
+            search_web = web_search
+        def reading():
+            print(json.dumps({"progress":{"phase":"pages","percent":40}}), flush=True)
+        return search_web(req["query"], reading)
+    if req["op"] in ("analysis", "compare"):
+        if "MERGEN_RECALL_WORKER" not in globals():
+            from full_document import analyze as scan
+        else:
+            scan = analyze
+        def report(index, files, done, count):
+            print(json.dumps({"progress":{"phase":"scan","file":index+1,"files":files,
+                  "done":done,"total":count,"percent":int(55*(index+done/max(1,count))/files)}}),
+                  flush=True)
+        if req["op"] == "compare":
+            if "MERGEN_RECALL_WORKER" not in globals():
+                from compare_documents import compare_documents as compare
+            else:
+                compare = compare_documents
+            def progress(percent):
+                print(json.dumps({"progress":{"phase":"align","percent":percent}}),flush=True)
+            return compare(req, unpack, report, progress, root / "recall")
+        return scan(req, unpack, report)
+    if req["op"] == "index":
+        return build_index(req["file"], root / "recall")
     if req["op"] == "dictate":
         return dictation(req, root / "voice")
     sys.path.insert(0, str(root / "documents"))
     if req["op"] == "extract":
+        req["_vision"] = not req.get("ocrOnly") and (root / "ollama/vision-model.json").is_file()
         return read_attachment(req)
     return passages(req, root / "recall")
 

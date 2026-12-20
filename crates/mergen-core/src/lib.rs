@@ -66,3 +66,5 @@ mod tests {
         assert_eq!(Command::Version.execute(), format!("MERGEN {VERSION}"));
     }
 }
+
+pub mod permissions;

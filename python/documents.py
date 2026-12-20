@@ -44,7 +44,14 @@ def normalize(value):
     return "".join(c for c in value if not unicodedata.combining(c))
 
 
-def pages(path, data=None):
+def visual(data, numbers, info):
+    reader = globals().get("read_visual")
+    if reader is None:
+        from visual_reader import read_visual as reader
+    return reader(data, numbers, info if info is not None else {})
+
+
+def pages(path, data=None, info=None):
     from io import BytesIO
     if data is None and (not path.is_file() or path.stat().st_size > LIMIT):
         raise ValueError("Dosya bulunamadı veya 40 MiB sınırını aşıyor.")
@@ -61,8 +68,35 @@ def pages(path, data=None):
             reader = PdfReader(stream)
             if reader.is_encrypted or len(reader.pages) > 500:
                 raise ValueError("Şifreli veya 500 sayfadan uzun PDF desteklenmiyor.")
-            for page in reader.pages:
-                yield page.extract_text()
+            texts, scans, total = [], [], 0
+            for number, page in enumerate(reader.pages, 1):
+                text = page.extract_text() or ""
+                total += len(text.encode())
+                if total > LIMIT:
+                    raise ValueError("40 MiB")
+                texts.append(text)
+                if len(text.strip()) < 80:
+                    resources = page.get("/Resources")
+                    objects = resources.get_object().get("/XObject") if resources else None
+                    if not text.strip() or (objects and any(
+                            obj.get_object().get("/Subtype") == "/Image"
+                            for obj in objects.get_object().values())):
+                        scans.append(number)
+            if scans:
+                try:
+                    recognized = visual(path.read_bytes() if data is None else data, scans, info)
+                except ValueError:
+                    if not any(t.strip() for t in texts):
+                        raise
+                    if info is not None:
+                        info["partialOcr"] = True
+                    recognized = {}
+                for n, body in recognized.items():
+                    native = texts[n-1].strip()
+                    texts[n-1] = body if native in body else native + "\n" + body
+            yield from texts
+    elif path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
+        yield visual(path.read_bytes() if data is None else data, None, info)["image"]
     elif path.suffix.lower() == ".docx":
         import zipfile
         from xml.etree import ElementTree
@@ -73,18 +107,18 @@ def pages(path, data=None):
             yield "\n".join("".join(t.text or "" for t in p.iterfind(".//{*}t"))
                             for p in root.iterfind(".//{*}p"))
     else:
-        raise ValueError("Desteklenen dosyalar: TXT, MD, CSV, DOCX, PDF.")
+        raise ValueError("Desteklenen dosyalar: TXT, MD, CSV, DOCX, PDF, PNG, JPEG, WebP, BMP.")
 
 
-def chunks(path, data=None):
+def chunks(path, data=None, info=None):
     total = 0
-    for page, raw in enumerate(pages(path, data), 1):
+    for page, raw in enumerate(pages(path, data, info), 1):
         total += len(raw.encode("utf8"))
         if total > LIMIT or "\0" in raw:
             raise ValueError("Metin çok uzun veya geçersiz.")
         # Split bounded blocks so millions of short words do not become
         # simultaneous Python string allocations on a large text import.
-        body = "".join(re.sub(r"\s+", " ", raw[i:i+65536])
+        body = "".join(re.sub(r"[^\S\n]+", " ", raw[i:i+65536])
                        for i in range(0, len(raw), 65536)).strip()
         start = 0
         while start < len(body):
@@ -113,7 +147,7 @@ def add(db, path):
                             (normalize(body), key, page, count, body))
         db.execute("INSERT INTO vectors_v1(id,doc) VALUES(?,?)", (cursor.lastrowid, key))
     if not count:
-        raise ValueError("Metin bulunamadı. Taranmış sayfalar için OCR gerekiyor.")
+        raise ValueError("Okunabilir metin bulunamadı.")
     return f"#{key} {path.name} — {count} parça dizine eklendi."
 
 

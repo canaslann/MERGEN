@@ -27,6 +27,8 @@ mod saved_chats;
 #[allow(dead_code)]
 #[path = "../src/session_input.rs"]
 mod session_input;
+#[path = "desktop/web.rs"]
+mod web;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Runtime = ModelRuntime<OllamaEngine>;
@@ -53,9 +55,12 @@ fn memories(db: &History) -> Result<Value> {
 }
 
 struct App {
+    web_cache: Option<(String, Instant, Value)>,
     manager: ModelManager,
     chats: Option<saved_chats::Chats>,
     runtime: Option<Runtime>,
+    vision: Option<mergen_core::ollama_engine::VisionRunner>,
+    cpu_only: bool,
 }
 
 // The 4B weights alone occupy about 2.4 GiB. Avoid paging them through
@@ -84,8 +89,96 @@ fn low_vram() -> bool {
     false
 }
 
+fn route(req: &Value) -> &'static str {
+    match req["mode"].as_str() {
+        Some("thinking") => return "qwen-chat",
+        Some("fast") => return "qwen-fast",
+        _ => {}
+    }
+    let prompt = req["prompt"]
+        .as_str()
+        .unwrap_or("")
+        .replace('İ', "i")
+        .to_lowercase();
+    let hard = [
+        "step by step",
+        "step-by-step",
+        "reason through",
+        "prove ",
+        "debug ",
+        "root cause",
+        "logical error",
+        "logic error",
+        "trade-off",
+        "tradeoff",
+        "financial report",
+        "algorithm",
+        "adım adım",
+        "kanıtla",
+        "ispatla",
+        "hata ayıkla",
+        "mantık hata",
+        "kök neden",
+        "algoritma",
+        "finansal rapor",
+        "derinlemesine",
+        "ayrıntılı analiz",
+        "detaylı analiz",
+        "in depth",
+        "in-depth",
+    ];
+    if hard.iter().any(|word| prompt.contains(word))
+        || (prompt.len() > 180
+            && ["compare", "analyze", "analyse", "karşılaştır", "analiz"]
+                .iter()
+                .any(|w| prompt.contains(w)))
+    {
+        "qwen-chat"
+    } else {
+        "qwen-fast"
+    }
+}
+
 impl App {
+    fn routed(&self, req: &Value) -> Result<&'static str> {
+        let chosen = route(req);
+        if chosen == "qwen-chat"
+            && req["mode"] != "thinking"
+            && !self.manager.snapshot()?.models().contains_key(chosen)
+        {
+            return Ok("qwen-fast");
+        }
+        Ok(chosen)
+    }
+
+    fn fast_image(
+        &mut self,
+        prompt: &str,
+        images: &[&str],
+        evidence: &str,
+    ) -> Result<(String, u64)> {
+        if self.vision.is_none() {
+            self.runtime = None;
+            let registry = self.manager.snapshot()?;
+            let record = registry.models().get("qwen-vision").ok_or("missing")?;
+            if low_vram() {
+                return Err("low VRAM".into());
+            }
+            emit(json!({"loading":"GPU"}))?;
+            self.vision = Some(mergen_core::ollama_engine::VisionRunner::start(
+                Path::new(".tools/ollama"),
+                record.path(),
+            )?);
+        }
+        Ok(self
+            .vision
+            .as_ref()
+            .unwrap()
+            .answer(prompt, images, evidence)?)
+    }
+
     fn load(&mut self, id: &str) -> Result<&Runtime> {
+        self.vision = None;
         if self
             .runtime
             .as_ref()
@@ -93,13 +186,26 @@ impl App {
             .map(|m| m.id())
             != Some(id)
         {
-            self.runtime = None;
+            // Release the previous runner before checking free VRAM. Reuse
+            // the owned local service if device placement hasn't changed.
+            if let Some(engine) = self.runtime.as_mut() {
+                if let Err(err) = engine.unload() {
+                    self.runtime = None;
+                    return Err(err.into());
+                }
+            }
             let cpu_only = id.starts_with("qwen-") && id != "qwen-test" && low_vram();
             emit(json!({"loading":if cpu_only {"CPU"}else{"GPU"}}))?;
-            let mut engine = ModelRuntime::new(OllamaEngine::start_with_cpu_only(
-                ".tools/ollama",
-                cpu_only,
-            )?);
+            let mut engine = if self.cpu_only == cpu_only && self.runtime.is_some() {
+                self.runtime.take().unwrap()
+            } else {
+                self.runtime = None;
+                self.cpu_only = cpu_only;
+                ModelRuntime::new(OllamaEngine::start_with_cpu_only(
+                    ".tools/ollama",
+                    cpu_only,
+                )?)
+            };
             engine.load(&self.manager, Some(id))?;
             self.runtime = Some(engine);
         }
@@ -116,6 +222,9 @@ impl App {
             "clear" => self.manager.clear_selection()?,
             "remove" => {
                 self.manager.remove(id)?;
+                if id == "qwen-vision" {
+                    self.vision = None;
+                }
                 if self
                     .runtime
                     .as_ref()
@@ -128,7 +237,10 @@ impl App {
             "load" => {
                 self.load(id)?;
             }
-            "unload" => self.runtime = None,
+            "unload" => {
+                self.vision = None;
+                self.runtime = None;
+            }
             _ => {}
         }
         let registry = self.manager.snapshot()?;
@@ -146,11 +258,14 @@ impl App {
                 json!({"id":m.id(),"bytes":bytes,"path":m.path(),"name":installed.get(m.path())})
             })
             .collect();
-        let loaded = self
-            .runtime
-            .as_ref()
-            .and_then(|r| r.loaded_model())
-            .map(|m| m.id());
+        let loaded = if self.vision.is_some() {
+            Some("qwen-vision")
+        } else {
+            self.runtime
+                .as_ref()
+                .and_then(|r| r.loaded_model())
+                .map(|m| m.id())
+        };
         let gpu = self.runtime.as_ref().and_then(|r| r.gpu_memory().ok());
         Ok(
             json!({"rows":rows,"selected":registry.active().map(|m| m.id()),"loaded":loaded,"gpu":gpu}),
@@ -251,7 +366,11 @@ impl App {
         if !private && retain {
             self.normal()?;
         }
-        self.load("qwen-fast")?;
+        let model = self.routed(req)?;
+        if !private && retain && web::enabled(req, prompt) {
+            return self.web_turn(req, prompt, model);
+        }
+        self.load(model)?;
         let runtime = self.runtime.as_ref().unwrap();
         let mut session = runtime.conversation()?;
         let mut context = None;
@@ -269,7 +388,29 @@ impl App {
                 db.new_chat()?;
             }
             before = memories(db)?;
-            context = Some(chats.context(prompt, session.turns(), true)?);
+            let mut ctx = chats.context(prompt, session.turns(), true)?;
+            if let Some(project) = req["project"]
+                .as_str()
+                .filter(|p| !p.is_empty() && p.len() <= 320)
+            {
+                let note = format!("Current project: {}", project.replace("<|", "< |"));
+                let space = 1504usize.saturating_sub(
+                    prompt.len() + ctx.memories.iter().map(|m| m.size()).sum::<usize>() + 390,
+                );
+                let old = ctx.excerpt.take().unwrap_or_default();
+                let mut merged = format!("{note}\n{old}");
+                if merged.len() > space {
+                    let mut limit = space;
+                    while !merged.is_char_boundary(limit) {
+                        limit -= 1;
+                    }
+                    merged.truncate(limit);
+                }
+                if !merged.is_empty() {
+                    ctx.excerpt = Some(merged);
+                }
+            }
+            context = Some(ctx);
         } else if private && retain {
             for turn in req["turns"].as_array().into_iter().flatten() {
                 if let (Some(q), Some(a)) = (turn["question"].as_str(), turn["answer"].as_str()) {
@@ -296,12 +437,16 @@ impl App {
             )?;
             tokens
         };
-        let mut result = json!({"tokens":tokens,"ms":timer.elapsed().as_millis(),"first":first,
+        let mut result = json!({"model":model,"tokens":tokens,"ms":timer.elapsed().as_millis(),"first":first,
             "context":session.turns(),"unsaved":!retain});
         if let Some(c) = context {
             let chats = self.chats.as_mut().unwrap();
             result["source"] = json!(c.source);
-            chats.save(&mut session, c.action)?;
+            chats.save_with_metrics(
+                &mut session,
+                c.action,
+                Some(&serde_json::to_string(&result)?),
+            )?;
             let db = chats.store.as_ref().ok_or("history")?;
             result["id"] = json!(db.active());
             result["changed"] = json!(before != memories(db)?);
@@ -311,6 +456,17 @@ impl App {
 
     fn run(&mut self, req: &Value, op: &str) -> Result<Value> {
         match op {
+            "extract"
+                if !self
+                    .manager
+                    .snapshot()?
+                    .models()
+                    .contains_key("qwen-vision") =>
+            {
+                let mut input = req.clone();
+                input["ocrOnly"] = json!(true);
+                return media::process(&input);
+            }
             "extract" | "dictate" => return media::process(req),
             "models" | "register" | "select" | "clear" | "remove" | "load" | "unload" => {
                 return self.models(req, op)
@@ -338,6 +494,17 @@ impl App {
                     .map(|c| json!({"id":c.id,"title":c.title,"updated":c.updated,"count":c.count}))
                     .collect();
                 Ok(json!(items))
+            }
+            "branch" => {
+                let count = req["count"].as_u64().ok_or("history")? as usize;
+                Ok(json!({"id":db.branch(id,count)?}))
+            }
+            "reuseFile" => {
+                let mut file: Value = serde_json::from_str(
+                    &db.chat_file(id, req["key"].as_str().ok_or("invalidFile")?)?,
+                )?;
+                file.as_object_mut().ok_or("invalidFile")?.remove("index");
+                Ok(file)
             }
             "open" => {
                 let mut turns = Vec::new();
@@ -394,23 +561,38 @@ impl App {
     }
 }
 
+include!("desktop/gate.rs");
+
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    mergen_core::ollama_engine::contain_worker()?;
+    let home = std::env::var_os("MERGEN_CHAT_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "data/sohbetler".into());
+    std::fs::create_dir_all(&home)?;
+    let policy = Permissions::open(&home.join("permissions.sqlite"))?;
+    let mut gate = Gate::default();
     let mut app = App {
+        web_cache: None,
         manager: ModelManager::new("data/engine-test"),
         chats: None,
         runtime: None,
+        vision: None,
+        cpu_only: false,
     };
     let mut line = String::new();
     while app.read(&mut line)? {
         let request: Value = serde_json::from_str(&line)?;
-        let op = request["op"].as_str().unwrap_or_default();
-        match app.run(&request, op) {
+        let operation = request["op"].as_str().unwrap_or_default().to_owned();
+        let op = operation.as_str();
+        match gate.dispatch(&mut app, request, &policy) {
             Ok(result) => emit(json!({"done":true,"result":result}))?,
             Err(err) => {
                 let reason = err.to_string();
                 let code = match reason.as_str() {
-                    "length" | "duplicate" | "history" | "invalidFile" | "emptyFile"
-                    | "voiceMissing" | "noSpeech" | "fileQuestion" => reason.as_str(),
+                    "folder" | "permission" | "length" | "duplicate" | "history"
+                    | "invalidFile" | "emptyFile" | "ocrUnavailable" | "voiceMissing"
+                    | "noSpeech" | "fileQuestion" => reason.as_str(),
                     _ if reason.contains("çok uzun") => "length",
                     _ if op == "chat" || op == "load" => "engine",
                     _ => "operation",
@@ -421,4 +603,29 @@ fn main() -> Result<()> {
         line.clear();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+    #[test]
+    fn bilingual_auto_and_overrides() {
+        assert_eq!(route(&json!({"prompt":"Hello"})), "qwen-fast");
+        assert_eq!(
+            route(&json!({"prompt":"Algoritmayı adım adım incele"})),
+            "qwen-chat"
+        );
+        assert_eq!(
+            route(&json!({"prompt":"Find the logical error"})),
+            "qwen-chat"
+        );
+        assert_eq!(
+            route(&json!({"prompt":"Debug this","mode":"fast"})),
+            "qwen-fast"
+        );
+        assert_eq!(
+            route(&json!({"prompt":"Selam","mode":"thinking"})),
+            "qwen-chat"
+        );
+    }
 }

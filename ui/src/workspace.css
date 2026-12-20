@@ -82,3 +82,42 @@ dialog { max-height:88dvh; scrollbar-width:thin }
 .answer pre { position:relative; padding:18px 45px 18px 18px; background:#0a0c0f; border:1px solid var(--line); border-radius:14px; overflow:auto }
 .answer pre code { background:none; color:#c7f4e9; padding:0 }
 .answer pre .icon { position:absolute; right:9px; top:5px; background:#171a1f }
+
+.routing { display:flex; align-items:center; position:relative; gap:8px; padding-left:8px; font-size:14px; font-weight:550 }
+.routing select { color:var(--accent); background:#ffffff08; border:1px solid var(--line); padding:6px 27px 6px 10px; border-radius:10px; cursor:pointer }
+.routing svg { position:absolute; right:6px; width:15px; pointer-events:none; color:var(--accent) }
+.modelTag { font-weight:400; font-size:12px; color:var(--sub) }
+.meta button:disabled { opacity:.4 }
+.projectNote { display:grid; gap:6px; margin:12px 0 18px }
+.projectNote textarea,.work .memorySearch,.work form select { width:100%; border:1px solid #353942; padding:9px 11px; border-radius:10px; background:#121419 }
+.activeProject { color:var(--accent); font-size:12px; padding:4px; max-width:45%; overflow:hidden; white-space:nowrap }
+.sourceSearch { display:flex; gap:10px; align-items:center; margin-top:10px }
+.sourceSearch input { flex:1; min-width:0; font-size:13px; background:#10121580 }
+.sourceSearch small { white-space:nowrap }
+mark { background:#65522c; color:#ffedb5; border-radius:3px }
+.sources p,.sectionList p { white-space:pre-wrap }
+@media(max-width:610px){.routing span { display:none }.routing {padding:0}.routing select{ font-size:12px; padding-left:6px }}
+@media(max-width:400px){ header .status {display:none} }
+
+.webMode,.webSources>div,.webSources a { display:flex; align-items:center; gap:7px }
+.webMode { position:relative; color:var(--sub); flex:none }
+.webMode[data-on=true],.webSources>div,.webSources a { color:var(--accent) }
+.webMode select { appearance:auto; cursor:pointer; font-size:13px; padding:8px 4px 8px 28px; border-radius:10px }
+.webMode svg { position:absolute; left:6px; pointer-events:none; width:16px }
+.webMode:hover { background:#ffffff08; border-radius:10px }
+.webSources { background:#171a1e; border:1px solid var(--line); border-radius:14px; margin:14px 0; padding:14px; font-size:13px }
+.webSources details { border-top:1px solid var(--line); margin:9px 0; padding-top:9px }
+.webSources summary { cursor:pointer; color:#dbe5ed }
+.webSources p { margin:9px 0; color:#c1c7d0; line-height:1.6 }
+.webSources a { width:fit-content; margin-top:7px }
+@media(max-width:1100px){.actions:has(.webMode) .capture {display:none}}
+@media(max-width:470px){.actions:has(.webMode) {gap:2px}.webMode select{font-size:11px;padding-left:3px;max-width:104px}.webMode svg{display:none}footer{font-size:10px;text-align:center}}
+@media(max-width:315px){.actions:has(.webMode){flex-wrap:wrap}}
+
+.webSources summary span { display:block; margin:5px 0 0 16px; font-size:12px; color:#a5b4c2 }
+.webSources>div small { margin-left:auto }
+.webSources { overflow-wrap:anywhere }
+.webSources a { max-width:100% }
+
+.answer .webRef { display:inline; background:transparent; color:var(--accent); padding:0 2px; border:0; font:inherit; cursor:pointer }
+.answer .webRef:hover { text-decoration:underline }

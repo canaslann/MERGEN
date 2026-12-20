@@ -156,7 +156,7 @@ sealed class MainWindow : Form
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.SetVirtualHostNameToFolderMapping("mergen.local", Path.Combine(Program.Bundle, "web"),
                 CoreWebView2HostResourceAccessKind.Deny);
-            core.NewWindowRequested += (s, args) => args.Handled = true;
+            core.NewWindowRequested += (s, args) => { args.Handled = true; };
             core.NavigationStarting += (s, args) => {
                 args.Cancel = args.Uri != Page;
                 if (!args.Cancel) StopWorker();
@@ -169,6 +169,14 @@ sealed class MainWindow : Form
         {
             if (!IsDisposed) { Program.Error(error); Close(); }
         }
+    }
+
+    public sealed class ExternalResponse {
+        public ExternalResult result { get; set; }
+    }
+    public sealed class ExternalResult {
+        public string external { get; set; }
+        public long ticket { get; set; }
     }
 
     static Process StartWorker()
@@ -225,12 +233,22 @@ sealed class MainWindow : Form
             core.PostWebMessageAsJson(ok ? "{\"done\":true,\"result\":true}" : "{\"done\":true,\"result\":false}");
             return;
         }
+        if (request == "\"folder\"")
+        {
+            using (var picker = new FolderBrowserDialog { ShowNewFolderButton = false })
+            {
+                string path = picker.ShowDialog(this) == DialogResult.OK ? picker.SelectedPath : "";
+                var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+                core.PostWebMessageAsJson(json.Serialize(new { done = true, result = path }));
+            }
+            return;
+        }
         if (request == "\"document\"" || request == "\"model\"")
         {
             using (var dialog = new OpenFileDialog())
             {
                 dialog.Filter = request == "\"document\""
-                    ? "Belgeler / Documents|*.txt;*.md;*.csv;*.docx;*.pdf"
+                    ? "Belgeler / Documents|*.txt;*.md;*.csv;*.docx;*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.bmp"
                     : "Model|*.gguf;sha256-*|Tümü / All|*.*";
                 string path = dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : "";
                 var json = new System.Web.Script.Serialization.JavaScriptSerializer();
@@ -271,6 +289,31 @@ sealed class MainWindow : Form
                 string line = await current.StandardOutput.ReadLineAsync();
                 if (worker != current) return;
                 if (line == null) throw new EndOfStreamException();
+                if (line.StartsWith("{\"done\":true,\"result\":{\"clipboardRead\":true,", StringComparison.Ordinal))
+                {
+                    var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    var response = json.Deserialize<ExternalResponse>(line).result;
+                    string text = null;
+                    try { text = Clipboard.GetText(); }
+                    catch (ExternalException) { }
+                    line = json.Serialize(new {done=true, result=new {text, ticket=response.ticket}});
+                }
+                // Only a permission-checked worker response may open an external source.
+                if (line.StartsWith("{\"done\":true,\"result\":{\"external\":", StringComparison.Ordinal))
+                {
+                    var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    var response = json.Deserialize<ExternalResponse>(line).result;
+                    Uri link;
+                    bool opened = false;
+                    if (Uri.TryCreate(response.external, UriKind.Absolute, out link) &&
+                        link.Scheme == Uri.UriSchemeHttps && link.HostNameType == UriHostNameType.Dns &&
+                        link.IsDefaultPort && String.IsNullOrEmpty(link.UserInfo))
+                    {
+                        try { Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true }); opened = true; }
+                        catch (System.ComponentModel.Win32Exception) { }
+                    }
+                    line = json.Serialize(new {done=true, result=new {opened, ticket=response.ticket}});
+                }
                 core.PostWebMessageAsJson(line);
                 if (line.StartsWith("{\"done\":") || line.StartsWith("{\"error\":"))
                 {
@@ -324,12 +367,22 @@ sealed class MainWindow : Form
                 if (await core.ExecuteScriptAsync("!!document.querySelector('.fileCard') && !document.querySelector('.send').disabled")=="true") break;
                 if(i==599) throw new Exception("Attachment import failed");
             }
+            await core.ExecuteScriptAsync("document.querySelector('.fileHint button[aria-pressed]').click()");
+            await Task.Delay(150);
+            await core.ExecuteScriptAsync("document.querySelector('.send').click()");
+            await Task.Delay(100);
+            if (await core.ExecuteScriptAsync("!!document.querySelector('.analysisProgress')") != "true")
+                throw new Exception("Missing analysis progress");
+            await core.ExecuteScriptAsync("document.querySelector('.send').click()");
+            await Task.Delay(450);
+            if (await core.ExecuteScriptAsync("!!document.querySelector('textarea').value && !document.querySelector('.send').disabled && !!document.querySelector('.compose .fileCard')") != "true")
+                throw new Exception("Cancel did not restore the draft and attachment");
             await core.ExecuteScriptAsync("document.querySelector('.send').click()");
             for (int i=0; i<480; i++)
             {
                 await Task.Delay(500);
                 var status = await core.ExecuteScriptAsync(@"document.querySelector('[role=alert]')?.innerText ||
-                    (document.querySelector('article .sources') && document.querySelector('.answer').innerText)");
+                    (document.querySelector('article .analysisResult') && document.querySelector('.answer').innerText)");
                 if (status == "null") continue;
                 if (!status.Contains("Ankara")) throw new Exception(status);
                 File.WriteAllText(Path.Combine(Program.Root,"target","desktop-test.txt"),

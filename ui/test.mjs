@@ -16,7 +16,23 @@ try {
   const history = ()=>page.evaluate(()=>localStorage.getItem('mergen.chats.v1'))
   await page.goto('http://127.0.0.1:'+port)
   await page.getByText('New chat').waitFor()
+  const wave=page.locator('canvas.wave')
+  const sample=()=>wave.evaluate(c=>c.getContext('2d').getImageData(720,80,160,240).data
+    .reduce((sum,value)=>sum+value,0))
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  await page.waitForFunction(()=>document.querySelector('.wave').getContext('2d')
+    .getImageData(720,80,160,240).data.some(v=>v))
+  const first=await sample()
+  await page.waitForTimeout(350)
+  assert.notEqual(await sample(),first)
   await page.screenshot({path:'dist/english.png'})
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await page.waitForTimeout(200)
+  const still=await sample()
+  assert(still>0)
+  await page.waitForTimeout(350)
+  assert.equal(await sample(),still)
+  await page.emulateMedia({reducedMotion:'no-preference'})
   await input.fill('Şimdi Çeşme, ıİğüşöç')
   await button('Türkçe')
   assert.equal(await input.inputValue(),'Şimdi Çeşme, ıİğüşöç')
@@ -35,9 +51,10 @@ try {
   await button('Kenar çubuğu')
   await button('Gizli sohbet')
   const live = process.argv.includes('--live')
-  if (!live) await page.route('**/chat',route=>{
+  if (!live) await page.route('**/chat',async route=>{
     const {prompt,reply} = route.request().postDataJSON()
     assert.equal(reply,undefined)
+    await page.locator('.waveMini[data-mode=thinking]').waitFor()
     return route.fulfill({body:'{"text":"Mer"}\n{"text":"haba!"}\n{"done":true}\n'})
   })
   async function ask(question) {
@@ -45,6 +62,7 @@ try {
     await button('Gönder')
     await page.locator('article button,[role=alert]').first().waitFor({timeout:live?230000:5000})
     assert.equal(await page.locator('[role=alert]').count(),0)
+    assert.equal(await page.locator('.waveMini').count(),0)
     console.log('Reply:',await page.locator('.answer').last().innerText())
   }
   await ask(live?'Kısaca kendini tanıt.':'İzmir')

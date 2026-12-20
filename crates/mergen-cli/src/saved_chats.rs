@@ -529,11 +529,20 @@ impl Chats {
     }
 
     pub fn save(&mut self, session: &mut Conversation<'_>, action: Action) -> io::Result<()> {
+        self.save_with_metrics(session, action, None)
+    }
+
+    pub fn save_with_metrics(
+        &mut self,
+        session: &mut Conversation<'_>,
+        action: Action,
+        metrics: Option<&str>,
+    ) -> io::Result<()> {
         if let Some(db) = &mut self.store {
             let turn = session
                 .last_turn()
                 .ok_or_else(|| io::Error::other("Yanıt bulunamadı."))?;
-            if let Err(error) = db.append_with_capture(turn, matches!(action, Action::Analyze)) {
+            if let Err(error) = db.append_chat(turn, matches!(action, Action::Analyze), metrics) {
                 eprintln!("Son tur kaydedilemedi. Boş bir gizli sohbete geçildi. {error}");
                 self.store = None;
                 self.worker = None;

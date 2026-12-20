@@ -66,6 +66,7 @@ header>svg { color:var(--sub); width:16px; margin-left:6px }
 .welcome { text-align:center; width:100%; margin-top:-4vh; flex:none }
 .wave { width:min(800px,100%); height:auto; max-height:23vh; margin:0 auto 2px; display:block;
   background:radial-gradient(ellipse closest-side,#0f47384a,transparent); mask-image:linear-gradient(transparent,#000 12%,#000 88%,transparent) }
+.waveMini { width:88px; height:22px; display:block }
 .lock { width:62px; height:62px; color:var(--accent); margin-bottom:24px }
 h1 { font-size:clamp(36px,4vw,50px); line-height:1.2; letter-spacing:-1.8px; font-weight:550; overflow-wrap:anywhere }
 em { color:var(--accent); font-style:normal }
@@ -150,3 +151,48 @@ input[type=search] { width:100%; margin:4px 0 12px }
   .recent { min-height:80px }
   .brand { min-height:60px }
 }
+
+.compose { position:relative }
+.jumpLatest { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(100% + 10px); z-index:1;
+  color:var(--accent); background:#20272b; border:1px solid #3d5152; font-size:13px; border-radius:20px;
+  box-shadow:0 6px 20px #0005; white-space:nowrap }
+.jumpLatest:hover:not(:disabled) { background:#283538 }
+.actions .send:disabled { color:#89959c; background:#32373e }
+.actions .attachAction,.voiceStart { padding:8px 11px; min-height:37px; border-radius:12px;
+  font-size:13px; gap:7px; border:1px solid #363b43; background:#23262d; color:#d7dce5 }
+.voiceStart { color:var(--accent); background:color-mix(in srgb,var(--accent) 8%,#16191d);
+  border-color:color-mix(in srgb,var(--accent) 24%,#1a1e22) }
+.voiceStart:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 17%,#16191d) }
+.actions button:disabled:not(.send) { opacity:.55 }
+.speechReview,.speechReview span,.recording [role=status],.voiceTime { display:flex; align-items:center; gap:7px }
+.speechReview { padding:5px 7px 5px 10px; margin:5px 0 12px; border-radius:10px; background:#10121580;
+  font-size:12px; flex-wrap:wrap; gap:3px }
+.speechReview span { color:var(--accent); margin-right:auto }
+.speechReview button { font-size:12px; padding:6px; gap:5px }
+.speechReview svg { width:15px; height:15px }
+.voiceSpacer { flex:1 }
+.voiceTime { font-size:12px; font-variant-numeric:tabular-nums; color:var(--sub) }
+.voiceTime b { color:var(--accent); font-weight:500 }
+.recording [role=status] { white-space:normal; font-size:13px }
+.recording button.soft { color:#102420; background:var(--accent); font-size:13px }
+.recording button.soft:hover:not(:disabled) { background:#abf5e5; color:#102420 }
+.actions:has(.dictation [role=alert]) { flex-wrap:wrap }
+.dictation [role=alert] { gap:5px; flex-wrap:wrap; margin-bottom:5px; max-width:100% }
+.dictation [role=alert] button { color:var(--accent); padding:4px }
+.byteCount { font-size:12px; color:var(--sub); margin-right:5px }
+.byteCount.over { color:#ffb9a6 }
+@media(max-width:600px){
+  .actions .attachAction span,.voiceStart span,.recording .soft span,.voiceTime b { display:none }
+  .recording { gap:4px }
+  .recording .icon,.recording button.soft { padding:8px }
+  .actions .attachAction,.voiceStart { padding:8px }
+}
+
+.emergency:hover,.emergency.halted { color:#ff948b }
+.permissions .scope { margin-top:14px; background:#ffffff07; border-radius:12px; padding:12px; font-size:13px; overflow-wrap:anywhere }
+.permissions .scope button { padding:7px; color:var(--accent) }
+dialog.panel { max-height:85vh; overflow:auto }
+.permissions { margin:18px 0; border-block:1px solid #393e47; padding:12px 0 }
+.permissions summary { cursor:pointer; font-size:14px; padding:6px 0 }
+.permissions select { appearance:auto; color:inherit; background:var(--panel); padding:6px; border:1px solid #393e47 }
+.permissions small { display:block; margin:6px 0 }

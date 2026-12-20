@@ -504,7 +504,11 @@ impl History {
     }
 
     pub fn append_with_capture(&mut self, turn: &Turn, queue: bool) -> Result<i64> {
-        self.append_details(turn, queue, None, &[])
+        self.append_details(turn, queue, None, &[], false)
+    }
+
+    pub fn append_chat(&mut self, turn: &Turn, queue: bool, metrics: Option<&str>) -> Result<i64> {
+        self.append_details(turn, queue, metrics, &[], false)
     }
 
     pub fn chat_file(&self, chat_id: i64, key: &str) -> Result<String> {
@@ -515,13 +519,27 @@ impl History {
         )
     }
 
+    pub fn cache_file_index(
+        &self,
+        chat_id: i64,
+        key: &str,
+        snapshot: &str,
+        indexed: &str,
+    ) -> Result<()> {
+        self.db.execute(
+            "UPDATE chat_files SET snapshot=? WHERE chat_id=? AND file_key=? AND snapshot=?",
+            params![indexed, chat_id, key, snapshot],
+        )?;
+        Ok(())
+    }
+
     pub fn append_document(
         &mut self,
         turn: &Turn,
         details: &str,
         files: &[(String, String)],
     ) -> Result<i64> {
-        self.append_details(turn, false, Some(details), files)
+        self.append_details(turn, false, Some(details), files, true)
     }
 
     fn append_details(
@@ -530,6 +548,7 @@ impl History {
         queue: bool,
         details: Option<&str>,
         files: &[(String, String)],
+        document: bool,
     ) -> Result<i64> {
         let tx = self.db.transaction()?;
         let id = match self.active {
@@ -547,7 +566,9 @@ impl History {
         let turn_id = tx.last_insert_rowid();
         if let Some(details) = details {
             // Attachment answers must never become cross-chat recall material.
-            tx.execute("INSERT INTO recall_hidden VALUES(?)", [turn_id])?;
+            if document {
+                tx.execute("INSERT INTO recall_hidden VALUES(?)", [turn_id])?;
+            }
             tx.execute(
                 "INSERT INTO chat_sources VALUES(?,?)",
                 params![turn_id, details],
@@ -561,12 +582,52 @@ impl History {
         }
         if queue {
             tx.execute("INSERT INTO memory_pending SELECT ? FROM memory_settings WHERE singleton=1 AND enabled",
-                [tx.last_insert_rowid()])?;
+                [turn_id])?;
         }
         tx.execute("UPDATE selection SET chat_id=? WHERE singleton=1", [id])?;
         tx.commit()?;
         self.active = Some(id);
         Ok(id)
+    }
+
+    /// Copy complete turns only. Do not replay memory extraction or expose
+    /// attachments first added after the chosen fork point.
+    pub fn branch(&mut self, source: i64, count: usize) -> Result<i64> {
+        let tx = self.db.transaction()?;
+        let ids = tx
+            .prepare("SELECT id FROM turns WHERE chat_id=? ORDER BY id LIMIT ?")?
+            .query_map(params![source, count], |r| r.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>>>()?;
+        if count == 0 || ids.len() != count {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        tx.execute(
+            "INSERT INTO chats(title) SELECT '↳ ' || substr(title,1,58) FROM chats WHERE id=?",
+            [source],
+        )?;
+        let branch = tx.last_insert_rowid();
+        for old in ids {
+            tx.execute(
+                "INSERT INTO turns(chat_id,prompt,answer,tokens)
+                SELECT ?,prompt,answer,tokens FROM turns WHERE id=?",
+                params![branch, old],
+            )?;
+            let new = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO recall_hidden SELECT ? FROM recall_hidden WHERE turn_id=?",
+                params![new, old],
+            )?;
+            tx.execute(
+                "INSERT INTO chat_sources SELECT ?,details FROM chat_sources WHERE turn_id=?",
+                params![new, old],
+            )?;
+        }
+        tx.execute("INSERT INTO chat_files SELECT ?,file_key,snapshot FROM chat_files
+             WHERE chat_id=? AND file_key IN (
+               SELECT json_extract(f.value,'$.key') FROM turns t JOIN chat_sources s ON t.id=s.turn_id,
+               json_each(s.details,'$.files') f WHERE t.chat_id=?)",params![branch,source,branch])?;
+        tx.commit()?;
+        Ok(branch)
     }
 
     pub fn new_chat(&mut self) -> Result<()> {
@@ -653,6 +714,30 @@ mod tests {
             answer: "İşte cevabın.\nİkinci satır.".into(),
             tokens: 10,
         }
+    }
+
+    #[test]
+    fn independent_branch_keeps_only_earlier_sources() {
+        let mut db = History::open(Path::new(":memory:")).unwrap();
+        let id = db.append(&pair("start")).unwrap();
+        db.append_document(
+            &pair("a"),
+            r#"{"files":[{"key":"one"}]}"#,
+            &[("one".into(), "A".into())],
+        )
+        .unwrap();
+        db.append_document(
+            &pair("b"),
+            r#"{"files":[{"key":"two"}]}"#,
+            &[("two".into(), "B".into())],
+        )
+        .unwrap();
+        assert!(db.branch(id, 4).is_err());
+        let branch = db.branch(id, 2).unwrap();
+        db.delete(id).unwrap();
+        assert_eq!(db.chat_file(branch, "one").unwrap(), "A");
+        assert!(db.chat_file(branch, "two").is_err());
+        assert_eq!(db.select(branch).unwrap().unwrap(), vec![pair("start")]);
     }
 
     #[test]

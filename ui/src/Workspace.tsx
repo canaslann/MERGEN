@@ -1,3 +1,4 @@
+import {Evidence,matches} from './Evidence'
 import {useEffect,useState} from 'react'
 import {Brain, FileText, FolderOpen, Pencil, Plus, RefreshCw, Trash2, Cpu, Search, ArrowUp} from 'lucide-react'
 import type {Language} from './languages'
@@ -21,6 +22,10 @@ export function Workspace({page,language,stats}:{page:Page,language:Language,sta
   const [files,setFiles]=useState<Files>()
   const [docs,setDocs]=useState<Docs>()
   const [profile,setProfile]=useState<Profile>()
+  const [memorySearch,filterMemories]=useState('')
+  const [category,setCategory]=useState('')
+  const tr=language==='tr'
+  const groups=[['',tr?'Genel':'General'],['Preference',tr?'Tercih':'Preference'],['Relationship',tr?'İlişki':'Relationship'],['Goal',tr?'Hedef':'Goal']]
   const [edit,setEdit]=useState<Partial<Memory>>()
   const [models,setModels]=useState<Models>()
   const [gpu,setGpu]=useState<string[]>([])
@@ -46,7 +51,7 @@ export function Workspace({page,language,stats}:{page:Page,language:Language,sta
     setError(undefined)
     setBusy(true)
     try{await work()}catch(e){
-      setError(e==='engine'?'modelError':e==='duplicate'?'duplicate':e==='length'?'limit':'operation')
+      setError(e==='folder'||e==='permission'?e:e==='engine'?'modelError':e==='duplicate'?'duplicate':e==='length'?'limit':'operation')
     }finally{setBusy(false)}
   }
   function memory(op='memory',data:object={}){
@@ -93,18 +98,23 @@ export function Workspace({page,language,stats}:{page:Page,language:Language,sta
       <label className="feature"><Brain/><span>{t.auto}<small>{t.autoHint}</small></span>
         <input type="checkbox" role="switch" checked={profile.enabled} onChange={e=>memory('auto',{enabled:e.target.checked})}/></label>
       <div className="meter"><progress max={16384} value={profile.bytes}/><small>{profile.bytes} / 16 384 {t.bytes}</small>
-        <button className="soft" onClick={()=>setEdit({})}><Plus/>{t.add}</button></div>
+        <button className="soft" onClick={()=>{setCategory('');setEdit({})}}><Plus/>{t.add}</button></div>
+      <input className="memorySearch" type="search" aria-label={tr?'Hafızada ara':'Search memory'} placeholder={tr?'Hafızada ara':'Search memory'} value={memorySearch} onChange={e=>filterMemories(e.target.value)}/>
       {edit&&<form onSubmit={e=>{e.preventDefault()
-        if(bytes((edit.label||'')+(edit.value||''))>508)return setError('memoryLimit')
-        memory('remember',edit)
+        const label=(category?category+' · ':'')+(edit.label||'').trim()
+        if(bytes(label+(edit.value||''))>508||label.length>40)return setError('memoryLimit')
+        memory('remember',{...edit,label});filterMemories('')
       }}>
-        <label>{t.label}<input required maxLength={40} readOnly={!!edit.id} placeholder={t.example} value={edit.label||''} onChange={e=>setEdit({...edit,label:e.target.value})}/></label>
+        {!edit.id&&<label>{tr?'Kategori':'Category'}<select value={category} onChange={e=>setCategory(e.target.value)}>
+          {groups.map(([key,name])=><option key={key} value={key}>{name}</option>)}
+        </select></label>}
+        <label>{t.label}<input required maxLength={category?37-category.length:40} readOnly={!!edit.id} placeholder={t.example} value={edit.label||''} onChange={e=>setEdit({...edit,label:e.target.value})}/></label>
         <label>{t.value}<input required placeholder={t.exampleValue} value={edit.value||''} onChange={e=>setEdit({...edit,value:e.target.value})}/></label>
         <div className="buttons"><button type="button" onClick={()=>setEdit(undefined)}>{t.cancel}</button><button className="soft">{t.save}</button></div>
       </form>}
-      {profile.items.map(item=><div className="entry" key={item.id}>
+      {profile.items.filter(item=>matches(item.label+' '+item.value,memorySearch)).map(item=><div className="entry" key={item.id}>
         <span><small>{item.label} · {item.inactive?t.inactive:item.auto?t.learned:t.saved}</small>{item.value}</span>
-        <button className="icon" aria-label={t.edit} onClick={()=>setEdit(item)}><Pencil/></button>
+        <button className="icon" aria-label={t.edit} onClick={()=>{setCategory('');setEdit(item)}}><Pencil/></button>
         <button className="icon" aria-label={t.delete} onClick={()=>ask(item.label+' · '+t.forget,()=>memory('forget',{id:item.id}))}><Trash2/></button>
       </div>)}
       {!profile.items.length&&<p>{t.empty}</p>}
@@ -131,7 +141,7 @@ export function Workspace({page,language,stats}:{page:Page,language:Language,sta
       {docs&&<div className="passage">
         {docs.indexing&&<small>{t.indexing}</small>}
         {docs.answer&&<><strong>{t.answer}</strong><p>{docs.answer}</p></>}
-        {docs.hits?.length?<><strong>{t.source}</strong>{docs.hits.map((hit,i)=><details key={i} open={!docs.answer}><summary>[{i+1}] {language==='en'?hit.source.replace('parça','part').replace('(s. ','(p. '):hit.source}</summary><p>{hit.text}</p></details>)}</>:<p>{t.noHits}</p>}
+        {docs.hits?.length?<><strong>{t.source}</strong>{docs.hits.map((hit,i)=><details key={i} open={!docs.answer}><summary>[{i+1}] {language==='en'?hit.source.replace('parça','part').replace('(s. ','(p. '):hit.source}</summary><p><Evidence text={hit.text} query="" fallback={question}/></p></details>)}</>:<p>{t.noHits}</p>}
       </div>}
     </>}
     {page==='model'&&models&&<>
@@ -143,7 +153,7 @@ export function Workspace({page,language,stats}:{page:Page,language:Language,sta
         <span>GPU · {gpu[1]}%<progress max="100" value={Number(gpu[1])||0}/></span>
         <span>VRAM · {gpu[2]} / {gpu[3]} MiB<progress max={Number(gpu[3])||1} value={Number(gpu[2])||0}/></span>
       </div>}
-      <div className="numbers"><span>{t.context}<b>2 048</b></span><span>{t.reply}<b>512</b></span>
+      <div className="numbers"><span>{t.context}<b>{['qwen-chat','qwen-vision'].includes(models.loaded||'')?'4 096':'2 048'}</b></span><span>{t.reply}<b>{models.loaded==='qwen-chat'?'2 048':'512'}</b></span>
         {stats&&<><span>{t.first}<b>{stats.first??0} ms</b></span><span>{t.total}<b>{(stats.ms/1000).toFixed(1)} s</b></span>
         <span>{language==='tr'?'Ortalama hız':'Average speed'}<b>{(stats.tokens*1000/Math.max(stats.ms,1)).toFixed(1)} token/s</b></span></>}</div>
       <small>{t.modelHint}</small>

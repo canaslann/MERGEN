@@ -1,25 +1,28 @@
 import {useEffect,useRef,useState} from 'react'
-import {AudioLines,Mic,Square,X} from 'lucide-react'
+import {AudioLines,Mic,Square,X,Pause,Play,LoaderCircle} from 'lucide-react'
 import {encode} from './Attachments'
-import {rpc} from './chat'
+import {localTool,rpc} from './chat'
 import type {Language} from './languages'
 
 const labels={
   tr:{microphone:'Mikrofon',default:'Sistem varsayılanı',test:'Mikrofonu dene',stop:'Durdur',dictate:'Dikte',cancel:'Vazgeç',
+    pause:'Duraklat',resume:'Devam et',paused:'Duraklatıldı',decode:'Ses işlenemedi. Tekrar dene.',busy:'Mikrofon başka bir uygulamada kullanılıyor olabilir.',
     listening:'Dinliyorum',working:'Yazıya dönüştürülüyor…',permission:'Mikrofona erişilemedi. Windows izinlerini ve seçili aygıtı kontrol et.',
     empty:'Konuşma algılanmadı. Tekrar dene.',missing:'Yerel ses modeli açılamadı. Mikrofon bileşenini kontrol et.',
     hint:'Dikte ve yanıt dili otomatik. Ses bu bilgisayarda işlenir. Metni kontrol edip kendin gönderirsin.',
     devices:'Aygıt adları için mikrofonu dene.',unavailable:'Seçili aygıt bağlı değil'},
   en:{microphone:'Microphone',default:'System default',test:'Test microphone',stop:'Stop',dictate:'Dictate',cancel:'Cancel',
+    pause:'Pause',resume:'Resume',paused:'Paused',decode:'Audio could not be processed. Try again.',busy:'The microphone may be in use by another app.',
     listening:'Listening',working:'Transcribing…',permission:'Cannot access the microphone. Check Windows permissions and your selected device.',
     empty:'No speech detected. Try again.',missing:'Could not load local speech recognition.',
     hint:'Speech and reply languages are automatic. Audio stays on this device. Review your text before sending.',
     devices:'Test the microphone to see device names.',unavailable:'Selected device disconnected'}
 }
-function input(id:string){
-  return navigator.mediaDevices.getUserMedia({video:false,audio:{deviceId:id?{exact:id}:undefined,channelCount:1,noiseSuppression:true}})
+async function input(id:string,capture?:string){
+  return localTool('microphone',()=>navigator.mediaDevices.getUserMedia({video:false,audio:{deviceId:id?{exact:id}:undefined,channelCount:1,noiseSuppression:true,echoCancellation:true,autoGainControl:true}}),capture)
 }
-function Meter({stream}:{stream:MediaStream}){
+type VolumeRef={current:{volume:number}}
+function Meter({stream,activity}:{stream:MediaStream,activity?:VolumeRef}){
   const el=useRef<HTMLMeterElement>(null)
   useEffect(()=>{
     const ctx=new AudioContext()
@@ -29,10 +32,12 @@ function Meter({stream}:{stream:MediaStream}){
     const data=new Float32Array(analyser.fftSize)
     const timer=setInterval(()=>{
       analyser.getFloatTimeDomainData(data)
-      if(el.current)el.current.value=Math.min(1,6*Math.sqrt(data.reduce((sum,x)=>sum+x*x,0)/data.length))
+      const volume=Math.min(1,6*Math.sqrt(data.reduce((sum,x)=>sum+x*x,0)/data.length))
+      if(el.current)el.current.value=volume
+      if(activity)activity.current.volume=volume
     },75)
-    return ()=>{clearInterval(timer);void ctx.close()}
-  },[stream])
+    return ()=>{clearInterval(timer);if(activity)activity.current.volume=0;void ctx.close()}
+  },[stream,activity])
   return <meter min={0} max={1} ref={el}/>
 }
 export function MicSettings({lang,id,choose}:{lang:Language,id:string,choose:(id:string)=>void}){
@@ -56,6 +61,11 @@ export function MicSettings({lang,id,choose}:{lang:Language,id:string,choose:(id
     const timeout=setTimeout(()=>setStream(undefined),15000)
     return ()=>{clearTimeout(timeout);stream.getTracks().forEach(t=>t.stop())}
   },[stream])
+  useEffect(()=>{
+    const stop=()=>setStream(undefined)
+    window.addEventListener('mergen-stop',stop)
+    return ()=>window.removeEventListener('mergen-stop',stop)
+  },[])
   async function test(){
     if(stream){setStream(undefined);return}
     warn(false)
@@ -86,7 +96,8 @@ async function pcm(blob:Blob){
   return encode(new Blob([ints]))
 }
 
-export function Dictation({lang,id,append,mode,change,disabled}:{lang:Language,id:string,append:(s:string)=>void,
+export type Transcript={text:string,language:'tr'|'en',alternative?:string}
+export function Dictation({lang,id,append,mode,change,disabled,activity,settings}:{activity:VolumeRef,lang:Language,id:string,append:(s:Transcript)=>void,settings:()=>void,
   mode:string,change:(s:string)=>void,disabled:boolean}){
   const t=labels[lang]
   const recorder=useRef<MediaRecorder|null>(null)
@@ -97,25 +108,77 @@ export function Dictation({lang,id,append,mode,change,disabled}:{lang:Language,i
   function cancel(){
     version.current++
     const r=recorder.current
-    if(r?.state==='recording')r.stop()
+    if(r&&r.state!=='inactive')r.stop()
     r?.stream.getTracks().forEach(track=>track.stop())
     setMedia(undefined);change('')
   }
-  useEffect(()=>()=>cancel(),[])
   useEffect(()=>{
-    if(!media)return
-    const timer=setInterval(()=>tick(s=>s+1),1000)
-    const stop=setTimeout(()=>{if(recorder.current?.state==='recording')recorder.current.stop()},60000)
-    return ()=>{clearInterval(timer);clearTimeout(stop)}
-  },[media])
+    window.addEventListener('mergen-stop',cancel)
+    return ()=>{window.removeEventListener('mergen-stop',cancel);cancel()}
+  },[])
+  const elapsed=useRef(0)
+  const began=useRef(0)
+  function finish(){
+    const r=recorder.current
+    if(r&&r.state!=='inactive'){
+      change('processing')
+      r.stop()
+    }
+  }
+  function pause(){
+    const r=recorder.current
+    if(!r)return
+    if(r.state==='recording'){
+      elapsed.current+=performance.now()-began.current
+      r.pause()
+      r.stream.getAudioTracks().forEach(track=>track.enabled=false)
+      change('paused')
+    }else if(r.state==='paused'){
+      began.current=performance.now()
+      r.stream.getAudioTracks().forEach(track=>track.enabled=true)
+      r.resume()
+      change('recording')
+    }
+  }
+  useEffect(()=>{
+    if(mode!=='recording')return
+    const timer=setInterval(()=>{
+      const ms=elapsed.current+performance.now()-began.current
+      tick(Math.min(60,Math.floor(ms/1000)))
+      if(ms>=60000)finish()
+    },200)
+    return ()=>clearInterval(timer)
+  },[mode])
+  useEffect(()=>{
+    function key(e:KeyboardEvent){
+      if(disabled||e.repeat||document.querySelector('dialog[open]'))return
+      if(e.key==='Escape'&&mode){e.preventDefault();cancel()}
+      if(e.ctrlKey&&e.shiftKey&&e.code==='Space'){
+        e.preventDefault()
+        if(!mode)void start()
+        else finish()
+      }
+    }
+    window.addEventListener('keydown',key)
+    return ()=>window.removeEventListener('keydown',key)
+  })
   async function start(){
     const token=++version.current
+    window.speechSynthesis?.cancel()
     warn('');tick(0);change('starting')
     let stream:MediaStream|undefined
     try{
-      stream=await input(id)
+      const capture=crypto.randomUUID()
+      stream=await input(id,capture)
       if(token!==version.current){stream.getTracks().forEach(track=>track.stop());return}
-      const r=recorder.current=new MediaRecorder(stream)
+      const r=recorder.current=new MediaRecorder(stream,{audioBitsPerSecond:128000})
+      const interrupted=()=>{
+        if(token!==version.current||r.state==='inactive')return
+        cancel()
+        warn(t.unavailable)
+      }
+      stream.getAudioTracks().forEach(track=>track.addEventListener('ended',interrupted,{once:true}))
+      r.onerror=()=>{if(token===version.current){cancel();warn(t.decode)}}
       const chunks:Blob[]=[]
       r.ondataavailable=e=>chunks.push(e.data)
       r.onstop=async()=>{
@@ -125,21 +188,41 @@ export function Dictation({lang,id,append,mode,change,disabled}:{lang:Language,i
         try{
           const data=await pcm(new Blob(chunks,{type:r.mimeType}))
           if(token!==version.current)return
-          const result=await rpc<{text:string}>({op:'dictate',data})
-          if(token===version.current)append(result.text)
-        }catch(e){if(token===version.current)warn(e==='voiceMissing'?t.missing:t.empty)}
+          const result=await rpc<Transcript>({op:'dictate',data,capture})
+          if(token===version.current)append(result)
+        }catch(e){if(token===version.current)warn(e==='voiceMissing'?t.missing:e==='noSpeech'?t.empty:t.decode)}
         finally{if(token===version.current)change('')}
       }
+      elapsed.current=0
+      began.current=performance.now()
       r.start()
       setMedia(stream);change('recording')
-    }catch{stream?.getTracks().forEach(track=>track.stop());if(token===version.current){warn(t.permission);change('')}}
+    }catch(e){
+      stream?.getTracks().forEach(track=>track.stop())
+      if(token!==version.current)return
+      const name=e instanceof DOMException?e.name:''
+      warn(name==='OverconstrainedError'||name==='NotFoundError'?t.unavailable:name==='NotReadableError'?t.busy:t.permission)
+      change('')
+    }
   }
+  const paused=mode==='paused'
+  const waiting=mode==='starting'||mode==='processing'
   return <div className="dictation">
-    {error&&<div role="alert">{error}<button className="icon" aria-label={t.cancel} onClick={()=>warn('')}><X/></button></div>}
+    {error&&<div role="alert">{error}
+      <button type="button" onClick={()=>{warn('');settings()}}>{t.microphone}</button>
+      <button className="icon" aria-label={t.cancel} onClick={()=>warn('')}><X/></button>
+    </div>}
     {mode?<div className="recording">
-      <button className="icon" title={t.cancel} aria-label={t.cancel} onClick={cancel}><X/></button>
-      <span>{mode==='processing'?t.working:mode==='starting'?t.microphone:t.listening+' · '+seconds+' s'}</span>
-      {media&&<><Meter stream={media}/><button className="soft" onClick={()=>recorder.current?.stop()}><Square/>{t.stop}</button></>}
-    </div>:<button className="icon" title={t.dictate} aria-label={t.dictate} disabled={disabled} onClick={start}><Mic/></button>}
+      <button className="icon" title={t.cancel+' (Esc)'} aria-label={t.cancel} onClick={cancel}><X/></button>
+      {waiting?<span role="status"><LoaderCircle className="spin"/>{mode==='processing'?t.working:t.microphone}</span>:<>
+        <span className="voiceTime"><b>{paused?t.paused:t.listening}</b> {seconds} / 60 s</span>
+        {media&&!paused?<Meter stream={media} activity={activity}/>:<div className="voiceSpacer"/>}
+        <button className="icon" aria-label={paused?t.resume:t.pause} title={paused?t.resume:t.pause} onClick={pause}>
+          {paused?<Play/>:<Pause/>}
+        </button>
+        <button className="soft" aria-label={t.stop} title={t.stop+' (Ctrl+Shift+Space)'} onClick={finish}><Square/><span>{t.stop}</span></button>
+      </>}
+    </div>:<button className="voiceStart" title={t.dictate+' (Ctrl+Shift+Space)'} aria-keyshortcuts="Control+Shift+Space"
+      aria-label={t.dictate} disabled={disabled} onClick={start}><Mic/><span>{t.dictate}</span></button>}
   </div>
 }
