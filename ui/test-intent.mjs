@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {plan} from './src/intent.ts'
+import {plan,needsPlanner} from './src/intent.ts'
 assert.deepEqual(plan("Masaüstünde Projeler adında bir klasör oluştur ve Not Defteri'ni aç"),[
   {op:'createFolder',path:'Projeler',desktop:true},{op:'openApp',app:'Not Defteri'}])
 for(const [input,op,app] of [
@@ -42,3 +42,14 @@ assert.equal(plan("rename Workshop/Old.txt to New.txt")?.[0]?.to,"Workshop/New.t
 assert.equal(plan('Masaüstünde yeni bir dosya oluştur ve içine "Süt ve ekmek" yaz')?.[0]?.content,'Süt ve ekmek')
 assert.equal(plan('Masaüstünde Örnek adında bir dosya oluştur ve içine "İlk not" yaz')?.[0]?.path,'Örnek.txt')
 console.log('Intent checks passed')
+
+for(const prompt of ['Bilgisayar adımı ve kullanıcı adımı birlikte göster',
+  'Masaüstümde Dersler isimli bir klasör hazırlayabilir misin?',
+  'Can you show my username and computer name?']){
+  assert.equal(needsPlanner(prompt),true)
+  assert.ok(!plan(prompt)?.length)
+}
+for(const prompt of ['Masaüstünde nasıl klasör oluştururum?', 'Explain how to open Notepad',
+  'Do not open Paint', 'Masaüstü dosyalarını sil', 'Merhaba']){
+  assert.equal(needsPlanner(prompt),false)
+}

@@ -42,14 +42,23 @@ Already set up? Open **`MERGEN.exe`** in the project folder. If you just cloned 
 
 ## Chat controls
 
-- **Auto** uses Turkish and English cues for complex tasks. Choose **Fast** or **Thinking** to override it. Image questions automatically use **Vision**. Only one chat model is loaded at a time.
+- **Automatic routing** prepares qwen-fast in the background at launch. For ambiguous text tasks the local model assesses complexity. Reasoning uses qwen-chat when available and images use qwen-vision. One model stays resident at a time.
+- **Hermes Agent** helps plan ambiguous Windows requests. Install once with `python scripts/setup_hermes.py` in the project root. Try “Can you show my username and computer name?” Review the plan before running it. Existing tool permissions still apply.
 - Below a saved reply, select **Edit in new branch**, **Regenerate** or **Branch from here**. The original chat stays intact. Finish or clear any draft first.
 - Add preferences, relationships and goals in **Personal memory**. Add short project notes in **Projects**. Notes apply to regular text chats in the project. Private chats skip personal and project context.
 - Search **Sources** to highlight matches in the cited passages. Dictation uses Whisper Small when installed and falls back to Base when Small is absent.
 
+## Screen, voice and tasks
+
+Use **Screen** to select a visible Windows window. **Show me** highlights a suggested control. **Ask about image** analyzes the current window locally. Hide sensitive information before sharing the window. Visible pixels are not redacted. Try `Type "Ankara" into Search and click Go` with matching control labels. Review each action before execution. Shift-click the preview to choose a point. A changed target can require reselection.
+
+**Voice chat** uses a local microphone, Whisper and Windows speech synthesis. Pause after speaking, interrupt replies by speaking again or use the stop button. **Voice guidance** in the screen panel directs the selected window. The chat's web and history settings apply to spoken chat.
+
+Use **Tasks** to save a request or reuse supported successful Windows steps. Name a task Study and say `Run task Study`. Saved requests and steps are stored in plain text in the local WebView2 profile. Avoid saving secrets. Reminders run while the app is open. Only saved app launches support explicit opt-in auto-start. A delay of two minutes or more changes auto-start to a reminder.
+
 ## Tool permissions
 
-Use **Settings → Tools and permissions** to allow, ask or block web, documents, microphone and clipboard access. One-time prompts expire after two minutes. Removing a document from the index always requires confirmation.
+Use **Settings → Tools and permissions** to allow, ask or block web, documents, microphone, clipboard, apps, terminal, Hermes and screen access. One-time prompts expire after two minutes. Removing a document from the index always requires confirmation.
 
 Choose a folder to restrict new imports, attachments and reindexing to that folder and its descendants. Use **Attach** when a folder is set. Existing copies and model files remain available. The desktop policy does not apply to the CLI. App launches default to direct access. Closing a window, writing files and running a terminal query still require confirmation. Explicit blocks and the global pause take precedence.
 

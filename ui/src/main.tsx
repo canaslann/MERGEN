@@ -1,6 +1,6 @@
 import {LocalFiles} from './LocalFiles'
 import {Permissions} from './Permissions'
-import {stopTools,copyText} from './chat'
+import {stopTools,copyText,reviewPlan,actionName} from './chat'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -11,7 +11,7 @@ import {
 import { labels, languages, type Language } from './languages'
 import {Workspace,type Page} from './Workspace'
 import {tools} from './tools'
-import {desktop, rpc, type Mode,type WebMode,type Attachment,type Metrics, stream, type Turn, type Chat, type Failure, type Progress } from './chat'
+import {desktop, rpc, type WebMode,type Attachment,type Metrics, stream, type Turn, type Chat, type Failure, type Progress } from './chat'
 import {Projects,type Project} from './Projects'
 import {Answer,ReadAloud} from './Answer'
 import {FileCards,Sources,useAttachments} from './Attachments'
@@ -22,13 +22,21 @@ import {WebSources} from './Web'
 import { Wave } from './Wave'
 import './style.css'
 import './workspace.css'
+import './assistant.css'
+import './studio.css'
+import {Ellipsis,Pin,PinOff,SquarePen,Layers,FolderOpen} from 'lucide-react'
+import {LiveVoice} from './LiveVoice'
+import {ScreenDesk} from './ScreenDesk'
+import {Routines,namedTask} from './Routines'
+import type {Step} from './intent'
+import {AudioLines,Monitor,AlarmClock} from 'lucide-react'
 
 const icons = [Lightbulb, CodeXml, PenLine, Languages, TextAlignStart, ListChecks]
 const locales = ['tr','en'] as const
 const historyKey = 'mergen.chats.v1'
 const mobile = matchMedia('(max-width: 760px)')
 type Panel = Page | 'disk' | 'projects' | 'actions' | 'settings' | 'search' | 'library' | 'model' | 'confirm'
-type Preferences = {web?:WebMode,mode?:Mode,language:Language, mic?:string, name:string,tray?:boolean}
+type Preferences = {web?:WebMode,language:Language, mic?:string, name:string,tray?:boolean}
 const defaults: Preferences = {language:navigator.language.startsWith('tr') ? 'tr':'en', name:'Can'}
 
 function read<T,>(key:string, fallback:T):T {
@@ -38,11 +46,31 @@ function read<T,>(key:string, fallback:T):T {
 function blank():Chat { return {id:crypto.randomUUID(),turns:[]} }
 
 function App() {
+  const [screenQuery,seed]=useState('')
+  const [liveVoice,talk]=useState(false)
+  const [dock,dockTo]=useState<''|'screen'|'tasks'>('')
+  useEffect(()=>{
+    const stop=()=>{talk(false);dockTo('')}
+    window.addEventListener('mergen-stop',stop)
+    return ()=>window.removeEventListener('mergen-stop',stop)
+  },[])
   const [prefs, setPrefs] = useState(() => read('mergen.preferences',defaults))
   const {language,name} = prefs
-  const mode=prefs.mode||'auto'
   const t = languages[language]
   const u = tools[language]
+  const [homeProject,chooseProject]=useState<string>()
+  const [pins,setPins]=useState(()=>read<string[]>('mergen.pinned',[]))
+  const [aliases,setAliases]=useState(()=>read<Record<string,string>>('mergen.titles',{}))
+  const [menu,showMenu]=useState<string>()
+  const [renaming,rename]=useState<string>()
+  const [toolsOpen,expandTools]=useState(false)
+  useEffect(()=>{
+    const dismiss=(e:PointerEvent)=>{if(!(e.target as HTMLElement).closest('.row')){showMenu(undefined);rename(undefined)}}
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){showMenu(undefined);rename(undefined)}}
+    window.addEventListener('pointerdown',dismiss)
+    window.addEventListener('keydown',escape)
+    return ()=>{window.removeEventListener('pointerdown',dismiss);window.removeEventListener('keydown',escape)}
+  },[])
   const [projects,setProjects]=useState(()=>read<Project[]>('mergen.projects',[]))
   const [hotkeyError,setHotkeyError]=useState(false)
   function storeProjects(items:Project[]){
@@ -115,7 +143,7 @@ function App() {
   const [forking,setForking]=useState(false)
   const [retry,setRetry]=useState(false)
   const [origin,setOrigin]=useState<string>()
-  const projectItems=secret?[]:projects.filter(p=>p.chats.includes(origin||chat.id))
+  const projectItems=secret?[]:projects.filter(p=>p.id===homeProject||p.chats.includes(origin||chat.id))
   const project=projectItems.map(p=>p.context?.trim()?p.name+' — '+p.context.trim():'').filter(Boolean).join('\n')
   const actions=tr?{auto:'Otomatik',fast:'Hızlı',thinking:'Düşünme',vision:'Görsel',edit:'Düzenle ve dallandır',again:'Yeniden yanıtla',fork:'Buradan dallandır'}:
     {auto:'Auto',fast:'Fast',thinking:'Thinking',vision:'Vision',edit:'Edit in new branch',again:'Regenerate',fork:'Branch from here'}
@@ -175,6 +203,7 @@ function App() {
     save(historyKey,items)
   }
   function open(which:Panel) {
+    talk(false);dockTo('')
     if(recording)return
     setQuery('')
     setPanel(which)
@@ -182,6 +211,7 @@ function App() {
   }
   function select(next=blank(), isPrivate=false) {
     if (controller.current) return
+    talk(false);dockTo('')
     if(isPrivate&&desktop)void rpc({op:'private'}).catch(()=>setError('engine'))
     window.speechSynthesis?.cancel()
     attachments.reset(next.turns.at(-1)?.meta?.files)
@@ -192,6 +222,8 @@ function App() {
     follow.current=true
     setAway(false)
     setOrigin(undefined)
+    chooseProject(undefined)
+    showMenu(undefined);rename(undefined)
     setChat(next)
     setSecret(isPrivate)
     setText('')
@@ -306,13 +338,34 @@ function App() {
   useEffect(()=>{
     if(retry){setRetry(false);void send(true)}
   },[retry])
-  async function send(regenerate=false) {
-    const question = text.trim()
+  async function send(regenerate=false,provided?:string,steps?:Step[],spoken=false):Promise<string|undefined> {
+    let question = (provided??text).trim()
     if (forking || !question || controller.current || recording || attachments.loading) return
     if(tooLong){setError('fileQuestion');return}
     setReview(undefined)
     follow.current=true
     setAway(false)
+    if(provided&&question.startsWith('/'))return
+    const task=desktop&&!secret&&!halted&&!hasFiles&&!regenerate&&(!provided||spoken)?namedTask(question):undefined
+    if(task===null){talk(false);dockTo('tasks');return}
+    if(task){
+      const guard=controller.current=new AbortController()
+      const preview=[task.title,task.prompt,...(task.steps||[]).map(step=>actionName(step.op,tr)+' · '+(step.app||step.path||step.command||''))]
+      const approved=await reviewPlan(preview.join('\n'),guard.signal,tr)
+      controller.current=null
+      if(!approved||guard.signal.aborted)return
+      question=task.prompt
+      steps=task.steps
+      provided=question
+      if(question.startsWith('/'))return
+    }
+    const screenRequest=question.match(/^(?:ekranda|ekranımda|ekranda şunu yap|on screen|in this window)[,:]?\s+(.+)/iu)
+    if(desktop&&!regenerate&&!hasFiles&&!halted&&screenRequest){
+      talk(false);seed(screenRequest[1]);dockTo('screen');setText('');return
+    }
+    if(!provided&&!regenerate&&desktop&&!hasFiles&&!halted&&/^(ekranımı gör|ekranı incele|ekran yardımı|see my screen|screen assistance)[.!]?$/iu.test(question)){
+      talk(false);seed('');dockTo('screen');setText('');return
+    }
     if(desktop&&question.startsWith('/')){
       const cmd=question.split(/\s/)[0].toLocaleLowerCase('tr')
       const pages:Record<string,Panel>={'/yardım':'help','/help':'help','/':'actions','/durum':'model','/status':'model',
@@ -320,15 +373,15 @@ function App() {
         '/dosyalar':'disk','/files':'disk','/belge':'docs','/documents':'docs','/geçmiş':'search','/aç':'search','/history':'search',
         '/hafiza':'memory','/hatirla':'memory','/remember':'memory','/forget':'memory','/auto':'memory',
         '/gecmis':'search','/list':'search','/ac':'search','/open':'search'}
-      if(['/gizli','/private','/yeni','/new'].includes(cmd))return select(blank(),cmd==='/gizli'||cmd==='/private')
+      if(['/gizli','/private','/yeni','/new'].includes(cmd)){select(blank(),cmd==='/gizli'||cmd==='/private');return}
       setText('')
       if(cmd==='/temizle'||cmd==='/clear'){
-        if(secret)return select(blank(),true)
+        if(secret){select(blank(),true);return}
         if(chat.id.startsWith('db:')){setRemove(chat);open('confirm')}
         return
       }
-      if(cmd==='/sil'||cmd==='/delete')return open(secret?'actions':'search')
-      if(cmd==='/oku'||cmd==='/read')return feed.current?.scrollTo({top:0})
+      if(cmd==='/sil'||cmd==='/delete'){open(secret?'actions':'search');return}
+      if(cmd==='/oku'||cmd==='/read'){feed.current?.scrollTo({top:0});return}
       const page=pages[cmd]||'help'
       open(secret&&['docs','memory','search'].includes(page)?'actions':page)
       return
@@ -350,24 +403,28 @@ function App() {
         answer += chunk
         setPending({question,answer,files})
       },setDevice,full,compare,p=>{setDevice('');setProgress(p)},
-        {mode,web,lang:language,detail:visual&&detail,regenerate,project:project?new TextDecoder().decode(new TextEncoder().encode(project).slice(0,316)):undefined})
+        {steps,spoken,web,lang:language,detail:visual&&detail,regenerate,project:project?new TextDecoder().decode(new TextEncoder().encode(project).slice(0,316)):undefined})
       if(result && 'action' in result){
         controller.current=null
         setPending(undefined)
         switch(result.action){
           case 'private': if(!secret) select(blank(),true); return
           case 'leave': if(secret) select(); return
-          case 'new': return select(blank(),secret)
-          default: return open(secret?'actions':result.action)
+          case 'new': {select(blank(),secret);return}
+          default: {open(secret?'actions':result.action);return}
         }
       }
       meta=result
     } catch(e) { failure=e==='history'?'historyError':e==='permission'||e==='engine'||e==='length'||e==='busy'||e==='invalidFile'||e==='fileQuestion'?e:'network' }
     if (abort.signal.aborted || failure || !answer) {
-      setText(question)
+      if(!spoken)setText(question)
       if (!abort.signal.aborted) setError(failure || 'engine')
     } else {
       const next = {...chat,id:meta?.id?'db:'+meta.id:chat.id,turns:[...chat.turns,{question,answer,meta}]}
+      if(homeProject&&meta?.id){
+        storeProjects(projects.map(p=>p.id===homeProject&&!p.chats.includes(next.id)?{...p,chats:[...p.chats,next.id]}:p))
+        chooseProject(undefined)
+      }
       if(origin&&meta?.id){
         storeProjects(projects.map(p=>p.chats.includes(origin)?{...p,chats:[...p.chats,next.id]}:p))
         setOrigin(undefined)
@@ -381,7 +438,8 @@ function App() {
     }
     controller.current = null
     setPending(undefined)
-    requestAnimationFrame(()=>input.current?.focus())
+    if(!spoken)requestAnimationFrame(()=>input.current?.focus())
+    return !failure&&!abort.signal.aborted?answer:undefined
   }
 
   function starter([title,prompt]:string[],index:number) {
@@ -393,12 +451,38 @@ function App() {
       requestAnimationFrame(()=>input.current?.focus())
     }}><Icon/>{panel==='library' ? <span>{title}<small>{prompt}</small></span> : title}</button>
   }
+  function projectChat(id:string){
+    if(controller.current||recording||secret)return
+    select(blank());chooseProject(id)
+    requestAnimationFrame(()=>input.current?.focus())
+  }
   function row(item:Chat) {
+    const title=aliases[item.id]||item.title||item.turns[0]?.question||t.newChat
+    const pinned=pins.includes(item.id)
+    const trigger=tr?'Sohbet seçenekleri':'Chat options'
     return <div className="row" key={item.id}>
-      <button disabled={!!pending} aria-current={item.id===chat.id} title={item.updated} onClick={()=>void resume(item)}>
-        <MessageSquare/><span>{item.title||item.turns[0]?.question||t.newChat}</span>
-      </button>
-      <button className="icon" aria-label={t.remove} disabled={!!pending} onClick={()=>{setRemove(item);open('confirm')}}><Trash2/></button>
+      {renaming===item.id?<form className="renameChat" onSubmit={e=>{
+        e.preventDefault()
+        const name=String(new FormData(e.currentTarget).get('name')).trim()
+        if(name){
+          const titles={...aliases,[item.id]:name}
+          setAliases(titles);save('mergen.titles',titles)
+        }
+        rename(undefined)
+      }}><input name="name" autoFocus onFocus={e=>e.target.select()} aria-label={tr?'Sohbet adı':'Chat name'} defaultValue={title} maxLength={90}/><button><Check/></button></form>:<>
+        <button disabled={!!pending} aria-current={item.id===chat.id} title={title} onClick={()=>void resume(item)}>
+          {pinned&&<Pin/>}<span>{title}</span>
+        </button>
+        <button className="icon more" aria-expanded={menu===item.id} aria-label={trigger} disabled={!!pending} onClick={()=>showMenu(menu===item.id?undefined:item.id)}><Ellipsis/></button>
+        {menu===item.id&&<div className="rowMenu">
+          <button onClick={()=>{rename(item.id);showMenu(undefined)}}><Pencil/>{tr?'Yeniden adlandır':'Rename'}</button>
+          <button onClick={()=>{
+            const next=pinned?pins.filter(id=>id!==item.id):[item.id,...pins]
+            setPins(next);save('mergen.pinned',next);showMenu(undefined)
+          }}>{pinned?<PinOff/>:<Pin/>}{pinned?(tr?'Sabitlemeyi kaldır':'Unpin'):(tr?'Sabitle':'Pin')}</button>
+          <button className="removeRow" onClick={()=>{showMenu(undefined);setRemove(item);open('confirm')}}><Trash2/>{t.remove}</button>
+        </div>}
+      </>}
     </div>
   }
   function languageSwitch(full=false) {
@@ -407,37 +491,46 @@ function App() {
         onClick={()=>update({language:l})}>{full? labels[l] : l.toUpperCase()}</button>)}
     </div>
   }
-  const matches = [...saved.filter(c=>!query.trim()||found.includes(Number(c.id.slice(3)))), ...chats.filter(c=>c.turns.some(turn=>[turn.question,turn.answer].some(s=>
+  const matches = [...saved.filter(c=>!query.trim()||aliases[c.id]?.toLocaleLowerCase(language).includes(query.trim().toLocaleLowerCase(language))||found.includes(Number(c.id.slice(3)))), ...chats.filter(c=>aliases[c.id]?.toLocaleLowerCase(language).includes(query.trim().toLocaleLowerCase(language))||c.turns.some(turn=>[turn.question,turn.answer].some(s=>
     s.toLocaleLowerCase(language).includes(query.trim().toLocaleLowerCase(language)))))]
   return <div className={'app'+(secret?' private':'')}>
     {attachments.controls}
     {side && <>
       <button className="shade" aria-label={t.close} onClick={()=>setSide(false)}/>
       <aside>
-        <div className="brand"><img src="/mark.svg" alt=""/>MERGEN
+        <div className="brand"><img src="/mark.svg" alt=""/>Mergen
           <button className="icon mobile" aria-label={t.close} onClick={()=>setSide(false)}><X/></button>
         </div>
         <nav>
-          <button className="new" disabled={!!pending} onClick={()=>select(blank(),secret)}><Plus/>{t.newChat}</button>
+          <button className="new" disabled={!!pending} onClick={()=>select(blank(),secret)}><SquarePen/>{t.newChat}</button>
           <button disabled={secret||!!pending} onClick={()=>open('search')}><Search/>{t.search}<kbd>Ctrl K</kbd></button>
           <button aria-pressed={secret} disabled={!!pending} onClick={()=>select(blank(),!secret)}><LockKeyhole/>{secret?t.leave:t.private}</button>
-          {desktop&&<><h3>{u.tools}</h3>
-            <button disabled={secret||!!pending} onClick={()=>open('projects')}><Folder/>{titles.projects}</button>
-            <button disabled={secret||!!pending} onClick={()=>open('memory')}><Brain/>{u.memory}</button>
-            <button disabled={secret||!!pending} onClick={()=>open('docs')}><Files/>{u.docs}</button>
-            <button disabled={!!pending||!!recording} onClick={()=>open('disk')}><Folder/>{titles.disk}</button>
-            <button disabled={!!pending} onClick={()=>open('model')}><Cpu/>{u.model}</button>
+          {desktop&&<>
+            <button disabled={secret||!!pending} onClick={()=>open('projects')}><FolderOpen/>{titles.projects}</button>
+            <button aria-expanded={toolsOpen} onClick={()=>expandTools(!toolsOpen)}><Layers/>{tr?'Araçlar':'Tools'}<ChevronDown className="tail"/></button>
+            {toolsOpen&&<div className="toolList">
+              <button disabled={secret||!!pending} onClick={()=>open('docs')}><Files/>{u.docs}</button>
+              <button disabled={!!pending||!!recording} onClick={()=>open('disk')}><Folder/>{titles.disk}</button>
+              <button disabled={secret||!!pending} onClick={()=>open('memory')}><Brain/>{u.memory}</button>
+              <button disabled={!!pending} onClick={()=>open('model')}><Cpu/>{u.model}</button>
+              <button onClick={()=>open('library')}><BookOpen/>{t.library}</button>
+            </div>}
           </>}
-          <button onClick={()=>open('library')}><BookOpen/>{t.library}</button>
+          {!desktop&&<button onClick={()=>open('library')}><BookOpen/>{t.library}</button>}
         </nav>
+        {!secret&&desktop&&projects.length>0&&<div className="projectShortcuts">
+          <h3>{titles.projects}</h3>
+          {projects.slice(0,3).map(p=><button disabled={!!pending||!!recording} key={p.id} onClick={()=>projectChat(p.id)} title={tr?'Projede yeni sohbet':'New project chat'}><Folder/><span>{p.name}</span><Plus/></button>)}
+        </div>}
         <h3>{secret?t.private:t.history}</h3>
         <section className="recent">{secret?<small>{u.privateHint}</small>:<>
-          {saved.map(row)}
+          {[...saved,...chats].filter(c=>pins.includes(c.id)).map(row)}
+          {saved.filter(c=>!pins.includes(c.id)).map(row)}
           {desktop&&chats.length>0&&<h3>{u.archive}</h3>}
-          {chats.map(row)}
+          {chats.filter(c=>!pins.includes(c.id)).map(row)}
           {!chats.length&&!saved.length&&<small><MessageSquare/>{t.empty}</small>}
         </>}</section>
-        {desktop&&<button className="support" onClick={()=>open('help')}><CircleHelp/>{u.help}</button>}
+        {desktop&&<button className="support" title={u.help} onClick={()=>open('help')}><CircleHelp/>{u.help}</button>}
         <button className="profile" onClick={()=>open('settings')} aria-label={t.settings}>
           <b>{(name.trim()[0] || 'M').toLocaleUpperCase(language)}</b>
           <span>{name.trim() || 'MERGEN'}<small>{t.settings}</small></span><Settings2/>
@@ -447,24 +540,24 @@ function App() {
     <main>
       <header>
         <button className="icon" aria-label={t.menu} aria-expanded={side} onClick={()=>setSide(!side)}><PanelLeft/></button>
-        <i/>
-        {desktop?<label className="routing"><span>Qwen3</span>
-          <select aria-label={tr?'Yanıt modu':'Response mode'} disabled={!!pending||visual||forking} value={visual?'vision':mode}
-            onChange={e=>update({mode:e.target.value as Mode})}>
-            <option value="auto">{actions.auto}</option><option value="fast">{actions.fast}</option>
-            <option value="thinking">{actions.thinking}</option>{visual&&<option value="vision">{actions.vision}</option>}
-          </select><ChevronDown/></label>:<button className="model" onClick={()=>open('model')}>Qwen3 4B <ChevronDown/></button>}
+        <button className="threadTitle" onClick={()=>open(projectItems.length?'projects':started?'search':'model')} disabled={secret||!!pending||!!recording}>
+          <span>{secret?t.private:projectItems[0]?.name||aliases[chat.id]||chat.title||chat.turns[0]?.question||'Mergen'}</span><ChevronDown/>
+        </button>
+        {desktop&&<div className="assistBar">
+          <button disabled={!!pending||!!recording||!!panel||halted} aria-pressed={dock==='screen'} aria-label={tr?'Ekran yardımı':'Screen assistance'} title={tr?'Ekran yardımı':'Screen assistance'} onClick={()=>{talk(false);seed('');dockTo(dock==='screen'?'':'screen')}}><Monitor/><span>{tr?'Ekran':'Screen'}</span></button>
+          <button disabled={!!pending||!!recording||!!panel||secret} aria-pressed={dock==='tasks'} aria-label={tr?'Görevler':'Tasks'} title={tr?'Görevler':'Tasks'} onClick={()=>{talk(false);dockTo(dock==='tasks'?'':'tasks')}}><AlarmClock/><span>{tr?'Görevler':'Tasks'}</span></button>
+        </div>}
         {desktop&&<button className={'icon emergency'+(halted?' halted':'')} aria-label={halted?(tr?'Araçlar durduruldu · Ayarlar':'Tools paused · Settings'):(tr?'Tüm araçları durdur':'Stop all tools')} title={halted?(tr?'Araçlar durduruldu · Ayarlar':'Tools paused · Settings'):(tr?'Tüm araçları durdur (Ctrl+Shift+X)':'Stop all tools (Ctrl+Shift+X)')} onClick={()=>halted?open('settings'):window.dispatchEvent(new Event('mergen-emergency'))}><ShieldCheck/></button>}
-        <button className="status"  disabled={!!pending} onClick={()=>open('model')}><span/>{t.local}</button>
+        <button className="status" title={tr?"Model durumu":"Model status"}  disabled={!!pending} onClick={()=>open('model')}><span/>{t.local}</button>
         {desktop&&<button className="icon compact" disabled={!!pending} title={tr?'Küçük pencere / tam görünüm':'Toggle compact window'} aria-label={tr?'Pencere boyutunu değiştir':'Toggle compact window'} onClick={()=>void rpc('compact')}><PictureInPicture2/></button>}
-        <Globe2/>{languageSwitch()}
+        {languageSwitch()}
       </header>
       <div className={started?'workspace live':'workspace'}>
         {!started ? <div className="welcome">
-          {secret?<LockKeyhole className="lock"/>:<Wave activity={waveActivity}
-            mode={recording==='recording'?'listening':recording==='processing'?'thinking':'idle'}/>}
-          <h1>{secret?t.private:<>{t.hello}{name.trim() && <>, <em>{name.trim()}</em></>}.</>}</h1>
-          <p>{secret?t.privateInfo:t.subtitle}</p>
+          {secret?<LockKeyhole className="lock"/>:<img className="heroMark" src="/mark.svg" alt=""/>}
+          <h1>{secret?t.private:homeProject&&projectItems.length?projectItems[0].name:<>{t.hello}{name.trim() && <>, <em>{name.trim()}</em></>}.</>}</h1>
+          {secret&&<p>{t.privateInfo}</p>}
+          {homeProject&&projectItems.length>0&&<p>{projectItems[0].context||(tr?'Bu sohbet projeye kaydedilecek.':'This chat will be saved to your project.')}</p>}
         </div> : <>
           {secret && <div className="notice"><LockKeyhole/>{t.private}<button disabled={!!pending} onClick={()=>select(blank(),true)}>{u.clear}</button></div>}
           <div className="feed" ref={feed} role="log" onScroll={e=>{
@@ -479,8 +572,8 @@ function App() {
                   input.current?.focus()
                 }:undefined}/>
                 <div className="question" aria-label={t.you}>{question}</div>
-                <strong><img src="/mark.svg" alt=""/>MERGEN
-                  {meta?.model&&<small className="modelTag">{meta.model==='qwen-vision'?actions.vision:meta.model==='qwen-chat'?actions.thinking:actions.fast}</small>}
+                <strong><img src="/mark.svg" alt=""/>Mergen
+                  {meta?.model&&<small className="modelTag">{meta.model==='web'?(meta.web?.official||'Web'):meta.model==='qwen-vision'?actions.vision:meta.model==='qwen-chat'?actions.thinking:actions.fast}</small>}
                   {pending&&i===chat.turns.length&&!answer&&<Wave small mode="thinking"/>}
                 </strong>
                 {pending&&i===chat.turns.length&&progress&&!answer&&<div className="analysisProgress" role="status">
@@ -495,7 +588,7 @@ function App() {
                   <b>{progress.percent}%</b><progress value={progress.percent} max={100}/>
                   <small>{progress.total&&progress.phase==='scan'?(progress.done+' / '+progress.total+(tr?' parça · ':' parts · ')):''}{tr?'İptal için Esc':'Esc to cancel'}</small>
                 </div>}
-                <div className="answer">{answer?meta?.windows?<div className="winResult">{answer}</div>:<Answer web={meta?.web} copy={t.copy} text={answer.replace(/\n\[Yanıt uzunluk sınırına ulaştı\.\]$/, '\n['+t.limit+']')}/>:progress?null:<small>{device?(tr?'Model yükleniyor… ':'Loading model… ')+device:t.loading}</small>}</div>
+                <div className="answer">{answer?meta?.windows?<div className="winResult">{answer}</div>:<Answer web={meta?.web} copy={t.copy} text={answer.replace(/\n\[Yanıt uzunluk sınırına ulaştı\.\]$/, '\n['+t.limit+']')}/>:progress?null:<small>{device==='Hermes'?(tr?'Görev planı hazırlanıyor…':'Planning task…'):device?(tr?'Model yükleniyor… ':'Loading model… ')+device:t.loading}</small>}</div>
                 {meta?.web&&<WebSources web={meta.web} tr={tr} ms={meta.searchMs}/>}
                 {meta?.comparison&&meta.files?<ComparisonTable data={meta.comparison} files={meta.files} language={language} cached={meta.cached}/>:
                   meta?.sources&&<Sources question={question} sources={meta.sources} language={language} cached={meta.cached}/>}
@@ -523,6 +616,8 @@ function App() {
           </div>
         </>}
         <section className="compose">
+          {liveVoice&&<LiveVoice tr={tr} id={prefs.mic||''} activity={waveActivity} close={()=>talk(false)}
+            interrupt={()=>controller.current?.abort()} ask={q=>send(false,q,undefined,true)}/>}
           {away&&started&&<button className="jumpLatest" onClick={()=>{
             follow.current=true
             setAway(false)
@@ -531,7 +626,7 @@ function App() {
           {(error || saveError) && <div role="alert">{error?t[error]:t.saveError}</div>}
           {archived?<div className="archive">{u.archiveHint}<button className="soft" onClick={()=>select()}>{t.newChat}</button></div>:<div className="box">
             {!pending&&attachments.cards}
-            <textarea ref={input} rows={2} readOnly={!!pending} placeholder={hasFiles?attachHint:t.placeholder} aria-label={t.placeholder}
+            <textarea ref={input} rows={1} readOnly={!!pending} placeholder={hasFiles?attachHint:started?t.placeholder:tr?'Bugün ne yapalım?':'What shall we work on?'} aria-label={t.placeholder}
               value={text} onChange={e=>{waveActivity.current.lastKey=performance.now();setText(e.target.value);setReview(undefined);setError(undefined)}} onKeyDown={e=>{
                 if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault();void send() }
               }}/>
@@ -548,7 +643,7 @@ function App() {
             </div>}
             <div className="actions">
               {desktop&&<button className="icon" disabled={!!pending} title={u.shortcuts} aria-label={u.shortcuts} onClick={()=>open('actions')}><Plus/></button>}
-              {desktop&&<button className="attachAction" disabled={!!pending||!!recording} title={attachments.title} aria-label={attachments.title} onClick={attachments.pick}><Paperclip/><span>{tr?'Dosya ekle':'Attach'}</span></button>}
+              {desktop&&<button className="attachAction" disabled={!!pending||!!recording} title={attachments.title} aria-label={attachments.title} onClick={attachments.pick}><Paperclip/></button>}
               {!desktop&&<button className="icon" title={t.library} aria-label={t.library} onClick={()=>open('library')}><BookOpen/></button>}
 
               {desktop&&!secret&&!hasFiles&&<label className="webMode" data-on={web!=='off'}
@@ -559,12 +654,15 @@ function App() {
                   <option value="always">{tr?'Web · Her zaman':'Web · Always'}</option>
                   <option value="off">{tr?'Web · Kapalı':'Web · Off'}</option>
                 </select></label>}
-              {desktop&&!secret&&!hasFiles&&capture!==undefined&&<button className={'capture'+(capture?' enabled':'')} title={u.auto} disabled={!!pending} onClick={()=>open('memory')}>
-                <Brain/>{u.auto} · {language==='tr'?(capture?'Açık':'Kapalı'):(capture?'On':'Off')}
+              {desktop&&!secret&&!hasFiles&&capture!==undefined&&<button className={'capture'+(capture?' enabled':'')} aria-label={u.auto} title={u.auto+(capture?(tr?" açık":" on"):(tr?" kapalı":" off"))} disabled={!!pending} onClick={()=>open('memory')}>
+                <Brain/>
               </button>}
-              {desktop&&<Dictation activity={waveActivity} key={chat.id} id={prefs.mic||''} mode={recording} change={setRecording}
+              {desktop&&!liveVoice&&dock!=='screen'&&<Dictation activity={waveActivity} key={chat.id} id={prefs.mic||''} mode={recording} change={setRecording}
                 lang={language} disabled={!!pending||!!panel} settings={()=>open('settings')} append={insertSpeech}/>}
-              {pending?<button className="send"  aria-label={t.stop} onClick={()=>controller.current?.abort()}><Square/></button>:
+              {desktop&&!text&&!recording&&!pending&&!liveVoice&&dock!=='screen'&&(
+          <button className="speakNow" disabled={!!panel||archived||halted||attachments.loading} aria-pressed={liveVoice} aria-label={tr?'Sesli sohbet':'Voice chat'} title={tr?'Sesli sohbet':'Voice chat'} onClick={()=>{dockTo('');talk(!liveVoice)}}><AudioLines/></button>
+              )}
+              {pending?<button className="send"   aria-label={t.stop} onClick={()=>controller.current?.abort()}><Square/></button>:
                 <button className="send" aria-label={t.send} title={tooLong?t.fileQuestion:t.send+' (Enter)'} disabled={!text.trim()||attachments.loading||!!recording||tooLong} onClick={()=>void send()}><ArrowUp/></button>}
             </div>
           </div>}
@@ -592,20 +690,24 @@ function App() {
             {compare?<small className="analysisHelp">{tr?'İstersen bütçe veya teslim tarihi gibi bir konu belirtip gönder.':'Optionally specify a topic such as budget or deadline, then send.'}</small>:
               !visual&&analysis&&<small className="analysisHelp">{tr?'Sorunu yaz ve gönder. Tüm metin taranır, seçilen bölümler birleştirilir.':'Ask a question and send. All text is scanned and selected passages are combined.'}</small>}
           </div>}
-          {!started && !secret && !hasFiles && !recording && <div className="chips"  aria-label={t.prompts}>{t.starters.slice(0,4).map(starter)}</div>}
+          {!started && !secret && !hasFiles && !recording && !text && !liveVoice && !homeProject && <div className="chips"  aria-label={t.prompts}>{t.starters.slice(0,4).map(starter)}</div>}
         </section>
       </div>
-      <footer><ShieldCheck/>{web==='off'?t.device:tr?'Model yerel · Aramada yalnızca bu soru paylaşılır':'Local model · Only the current question is shared for search'} · {visual?'Qwen3-VL 4B':'Qwen3 4B'}
-        {project&&<button className="activeProject" onClick={()=>open('projects')}><Folder/>{projectItems.filter(p=>p.context).map(p=>p.name).join(', ')}</button>}
+      <footer>{projectItems.length>0?<button className="activeProject" onClick={()=>open('projects')}><Folder/>{projectItems.map(p=>p.name).join(', ')}</button>:
+        started?(tr?'Önemli bilgileri kaynağından kontrol et.':'Check important information at the source.'):web==='off'?t.device:tr?'Yerel model · Web araması açık':'Local model · Web search on'}
       </footer>
     </main>
+    {desktop&&dock==='screen'&&<ScreenDesk initial={screenQuery} tr={tr} mic={prefs.mic||''} close={()=>dockTo('')}/>}
+    {desktop&&!secret&&<Routines tr={tr} visible={dock==='tasks'} close={()=>dockTo('')} last={chat.turns.at(-1)?.question}
+      blocked={!!pending||!!recording||!!panel||halted||archived||!!text||!!hasFiles||attachments.loading||liveVoice||dock==='screen'}
+      run={(q,steps)=>send(false,q,steps)}/>}
     <dialog ref={modal} onCancel={()=>setPanel(undefined)} className={desktop&&['disk','docs','model','memory'].includes(panel||'')?'wide':''} aria-labelledby="panelTitle"  onClick={e=>{if(e.target===modal.current)setPanel(undefined)}}>
       <div className="panel">
         <h2 id="panelTitle">{panel && (titles[panel])}<button className="icon" aria-label={t.close} onClick={()=>setPanel(undefined)}><X/></button></h2>
         {desktop&&panel==='disk'&&<LocalFiles tr={tr} settings={()=>open('settings')}/>}
         {desktop&&panel==='docs'&&<button className="soft" onClick={()=>window.dispatchEvent(new Event('mergen-emergency'))}>{tr?'Tüm araçları durdur':'Stop all tools'}</button>}
         {desktop&&(panel==='model'||panel==='docs'||panel==='memory'||panel==='help')&&<Workspace key={panel} page={panel} language={language} stats={stats}/>}
-        {panel==='projects'&&<Projects language={language} items={projects} chats={saved} save={storeProjects} open={resume}/>}
+        {panel==='projects'&&<Projects language={language} items={projects} start={projectChat} chats={saved.map(c=>({...c,title:aliases[c.id]||c.title}))} save={storeProjects} open={resume}/>}
         {panel==='actions'&&<div className="library">
           <button onClick={()=>{setPanel(undefined);attachments.pick()}}><Paperclip/>{attachments.title}</button>
           {!secret&&<>
@@ -638,13 +740,16 @@ function App() {
           {matches.length ? matches.map(row) : <p>{(chats.length||saved.length)?t.noMatch:t.empty}</p>}
         </>}
         {panel==='confirm' && remove && <>
-          <p>{t.irreversible}</p>
+          <p>{aliases[remove.id]||remove.title||remove.turns[0]?.question}</p><p>{t.irreversible}</p>
           <div className="buttons"><button onClick={()=>setPanel(undefined)}>{t.cancel}</button>
             <button className="danger" onClick={async()=>{
               if(remove.id.startsWith('db:')){
                 if(!await refresh(Number(remove.id.slice(3)))){setPanel(undefined);return}
               }else store(chats.filter(c=>c.id!==remove.id))
               if(projects.some(p=>p.chats.includes(remove.id)))storeProjects(projects.map(p=>({...p,chats:p.chats.filter(id=>id!==remove.id)})))
+              const remaining=pins.filter(id=>id!==remove.id)
+              setPins(remaining);save('mergen.pinned',remaining)
+              const updated={...aliases};delete updated[remove.id];setAliases(updated);save('mergen.titles',updated)
               if (remove.id===chat.id) select()
               setRemove(undefined)
               setPanel(undefined)

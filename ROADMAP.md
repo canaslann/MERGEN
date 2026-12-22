@@ -1,6 +1,151 @@
 # MERGEN geliştirme sırası ve yapılacaklar
 
-**Sıradaki adım 8 — Hermes Agent entegrasyon testi.** 7. aşamanın aşağıda tanımlanan masaüstü kapsamı tamamlandı.
+**Sıradaki iş: Sağlamlaştırma, Paket 1.** Ana sırada 1–10 bitti, 11. aşama (mobil erişim ve bildirimler) sırada. 11'e geçmeden önce aşağıdaki paketler tamamlanacak. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
+
+### 22 Aralık 2026 — Kod incelemesi sonrası yol haritası
+
+Defterdeki sıra aynı. İncelemede sohbeti, hafızayı ve görevleri bozan hatalar bulundu. 11 ve 12 bu parçaların üstüne kurulacağı için önce bunlar düzeltilecek.
+
+İşaretler: **[D]** kod çalıştırılarak doğrulandı, **[O]** kod okunarak doğrulandı, **[?]** olası, Windows'ta denenmeli.
+
+**Paket 0 — Güvenli başlangıç**
+- [x] 8–10. aşama değişikliklerini commit et ve GitHub'a gönder. 31 değişen ve 15 yeni dosya.
+
+**Paket 1 — Doğru yanıt** (en çok hissedilecek düzeltmeler)
+- [ ] 1.1 **[D]** Web otomatik modu sohbeti kesiyor. "Peki neden?", "Bunu açıkla", "Son cevabını kısalt", "Şimdi İngilizceye çevir", "Hangi dili seviyorum?" ve "Kendimi neden kötü hissediyorum?" web'e gidiyor. Bu yol sohbet geçmişini ve hafızayı kullanmıyor, ham cümle arama servislerine gönderiliyor. Takip soruları, kişisel sorular ve metin işleme istekleri yerelde kalmalı. `desktop/web.rs` `enabled`, `web_turn`
+  - Hedef davranış (kullanıcı kararı): sohbet, kişisel sorular, takip soruları ve metin işleri yerelde. Güncel bilgi, modelin emin olamadığı bilgi soruları ve açık araştırma istekleri web'de.
+  - Yalnızca modelin "bilmiyorum" demesine güvenme, küçük modeller yanlış bilgiyi emin biçimde söyleyebilir. Soru türü kuralları ile yerel model sınıflandırmasını birlikte kullan, sonucu 1.7 örnek setiyle ölç.
+  - Takip sorusu araştırma gerektiriyorsa önce yerel model onu tek başına anlaşılır, kişisel bilgi içermeyen bir aramaya çevirsin.
+- [ ] 1.2 **[O]** Web sonuç vermezse veya internet yoksa soru yanıtsız kalıyor ve kaydedilmiyor. Güncellik gerektirmeyen soruda yerel modele dön ve yanıtın web'den doğrulanmadığını belirt. `desktop/web.rs`
+- [ ] 1.3 **[D]** Web, belge ve Windows işlemi içeren turlar sonraki mesajın bağlamına girmiyor. "Sohbetler arası aramadan gizle" ile "bu sohbetin bağlamından çıkar" ayrı işaretler olmalı. `history.rs` `append_details`, `select`
+- [ ] 1.4 **[D]** Sıradan cümleler uygulama komutu sayılıyor. "Bu konuyu aç", "Start explaining recursion", "Yeni sohbet aç" ve "Yarın saat 9'da Chrome'u aç" örnekleri. "Bir web uygulaması yap" Hermes'e gidiyor. Uygulama kataloğunda eşleşme yoksa veya Hermes planı boşsa sohbete dön. `intent.ts`
+- [ ] 1.5 **[D]** İçinde "i" geçen İngilizce web soruları Türkçe sayılıyor. `web_search.py` `web_search`, `re.I`
+- [ ] 1.6 **[D]** "Bugünkü haberler", "son dakika haberleri" ve "bugün gündemde ne var" sonuç vermiyor. "Ankara bugün hava nasıl" tarihsiz sonuçları eliyor. Sabah özetinin ön koşulu. `web_search.py` `web_terms`
+- [ ] 1.7 TR/EN örnek cümle seti kur: web'e gitmeli, yerelde kalmalı, işlem olmalı, sohbet olmalı. Her yönlendirme değişikliğinde çalışsın.
+- Bitti sayılır: örnek setin tamamı geçer, internet kapalıyken "Fotosentez nedir?" yanıtlanır, web yanıtından sonra "bunu kısalt" önceki yanıtı kısaltır.
+
+**Paket 2 — Hafızaya güven**
+- [ ] 2.1 **[D]** "Bunu sakın kaydetmeyin" kaydediliyor. Gizlilik hatası, bu paketin ilk işi. Tersine, "Dosyayı kaydetme işlemi nasıl yapılır?" kaydedilmiyor ve hafızasız yanıtlanıyor. `auto_memory.rs` `off_the_record`
+- [ ] 2.2 **[D]** "Adım adım." kullanıcının adını "adım" olarak değiştiriyor. "Artık Docker da kullanıyorum" eski araçları silebiliyor. Ad değişikliğinde onay iste, "da/de" ekini ekleme say. `auto_memory.rs` `direct`, `reconcile`
+- [ ] 2.3 **[D]** Bir hafıza kaydı değişince eski değeri içeren bütün sohbet turları kalıcı gizleniyor. "Go" aracını silmek "Where should we go" turunu da gizledi. Yalnızca kanıt turlarını gizle, geri alınabilir yap. `history.rs` `retire`
+- [ ] 2.4 **[O]** Tek bir kayıt hatası, işçi yeniden başlayana kadar sohbeti ve geçmişi kapatıyor. Yeniden aç, kaydedilmeyen turu koru. `saved_chats.rs` `save_with_metrics`
+- [ ] 2.5 **[O]** Geçici model hatası bekleyen hafıza işini siliyor. Yalnızca bozuk yanıtta sil, diğer hatalarda sınırlı sayıda tekrar dene. `saved_chats.rs` `analyze`
+- [ ] 2.6 **[D]** Geçmiş bütçesi 1504 birim ve istem bayt olarak sayıldığı için Türkçe metin fazla yer tutuyor. Denemede 1–3 eski tur kaldı. Gerçek belirteç sayısıyla ayarla, 4 GB VRAM üzerinde 4096 bağlamı ölç. `ollama_engine.rs`
+- Bitti sayılır: yukarıdaki cümleler kalıcı test olur. Mevcut veritabanı önce yedeklenir, yanlış gizlenen turlar için bir kurtarma yolu bulunur.
+
+**Model denemesi** (Paket 1 ve 2'den sonra)
+
+Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmeyecek. Web yalnızca doğruluğu artıran bilgi kaynağıdır, yanıtı her zaman yerel model yazar.
+- [ ] M.1 Qwen3.5 4B'yi şimdiki modellerle 30–40 Türkçe ve İngilizce soruda karşılaştır. Kalite, ilk yanıt süresi, hız ve VRAM ölç. İndirme yaklaşık 3–4 GB, başlamadan kullanıcıya haber ver.
+- [ ] M.2 Aynı model hızlı sohbet, düşünme ve görsel işlerini tek başına yapabiliyorsa üç model yerine onu kullan. Model değiştirme beklemesi azalır.
+- [ ] M.3 İsteğe bağlı: 9B modeli yalnızca elle seçilen "derin yanıt" için dene. 4 GB VRAM'e sığmaz, bir kısmı RAM'de çalışır. Ana model olmayacak.
+- Bitti sayılır: ölçümler buraya yazılır. Yeni model kalitede kazanır ve sesli sohbeti yavaşlatmazsa geçilir, yoksa şimdiki model kalır.
+
+**Paket 3 — Süreç ve protokol** (11'in ön koşulu)
+- [ ] 3.1 **[O]** Durdur, Esc ve sesle araya girme tüm işçiyi kapatıyor, model yeniden yükleniyor. Önceki ölçümlerde ilk yükleme 10,75 ve 31,14 saniye. İstek bazında iptal ekle, süreç sonlandırmayı acil durdurmaya bırak. `chat.ts`, `MainWindow.cs` `StopWorker`
+- [ ] 3.2 **[D, sahte bağlantıyla]** Mesajlarda istek kimliği yok. İptal anında geç gelen yanıt sonraki isteğe yazılabiliyor. Aynı eksik anlamsal arama işçisinde de var. JS, C#, Rust ve Python'da `id` kullan. `chat.ts`, `recall.rs`
+- [ ] 3.3 **[O]** Belge, OCR ve web yardımcılarında genel süre sınırı yok. Takılan yardımcı uygulamayı meşgul bırakır. `desktop/media.rs` `process`, `documents.rs`
+- [ ] 3.4 **[O]** Tek kopya denetimi yok. İkinci açılış aynı profili ve veritabanını kullanır. Var olan pencereyi öne getir. `Program.cs`
+- [ ] 3.5 **[O]** Ctrl+Shift+X her uygulamadan alınıyor. VS Code'da Uzantılar yerine MERGEN'i durdurur. Kısayolu ayarlanabilir yap, kayıt başarısızsa bildir. `MainWindow.cs`
+- [ ] 3.6 **[O]** WebView2 çökmesi ele alınmıyor (`ProcessFailed`). **[?]** F5 ile yenileme gizli sohbeti düşürebilir. `MainWindow.cs`
+- [ ] 3.7 **[O]** Anlamsal arama işçisinin komut satırı 30.370 karakter, Windows sınırı 32.767. Kaynağı stdin ile gönder. `recall.rs`
+- [ ] 3.8 `desktop_worker` programını `examples/` altından asıl bir binary hedefine taşı. `build.py`, testler ve README yollarını güncelle.
+- Bitti sayılır: iptalden sonraki yanıt model yüklenmeden başlar, geç yanıt atılır, 20 ardışık iptalde sohbet karışmaz.
+
+**Paket 4 — Belgeler ve ses**
+- [ ] 4.1 **[D]** DOCX sekme ve satır sonları siliniyor. "Fiyat⇥100 TL" "Fiyat100 TL" oluyor. `documents.py`
+- [ ] 4.2 **[D]** Türkçe Excel'den gelebilen cp1254 ve UTF-16 CSV/TXT dosyaları reddediliyor. `documents.py`
+- [ ] 4.3 **[D]** "YILLIK İZİN" ile "yıllık izin", "besiktas" ile "Beşiktaş" eşleşmiyor. Tek ortak normalleştirme kullan. `full_document.py`, `web_search.py`
+- [ ] 4.4 **[D]** Karşılaştırma aynı değeri bazen farklı gösteriyor. Parçalara bölmeden önce karşılaştır. `compare_documents.py`
+- [ ] 4.5 **[D]** "yaz" var olan dosyanın içeriğini değiştiriyor, onay ekranı kaybolacak metni göstermiyor. Fark göster ve yedek al. "ekle" yeni satırdan başlasın. `chat.ts`, `desktop/windows.rs`
+- [ ] 4.6 **[O]** Sesli sohbette 25 saniye içinde aynı sözü tekrarlamak yankı sayılıyor. Öksürük veya klavye sesi düşünme aşamasında yanıtı kesebiliyor. `LiveVoice.tsx`
+- [ ] 4.7 **[O]** Her belge sorusu ve dikte modeli baştan yüklüyor. Boşta kapanan tek bir medya işçisi kullan. `desktop/media.rs`
+- [ ] Fiziksel mikrofon, hoparlör yankısı ve gerçek ağda AFAD doğrulaması.
+
+**Paket 5 — Kurulum ve otomatik test**
+- [ ] 5.1 **[D]** README'nin ilk adımı numpy kurmuyor, bu durumda resim ekleri "geçersiz dosya" oluyor. `visual_reader.py`
+- [ ] 5.2 Python bağımlılıklarını sürümleriyle tek dosyada topla ve proje içi ortam kullan. İşçi şu an PATH üzerindeki `python` komutuna bağlı.
+- [ ] 5.3 GPU gerektirmeyen testler için GitHub Actions ekle (Rust, clippy, Python, tsc, intent). `windows-latest` kullan. clippy Linux'ta tek bir gereksiz `mut` uyarısıyla duruyor.
+
+---
+
+**11. Mobil erişim ve bildirimler**
+
+**11.1 Arka plan çekirdeği**
+- [ ] Görevleri localStorage'dan ayrı bir `tasks.sqlite3` dosyasına taşı (WAL, sürümlü şema, UTC zaman). Mevcut kayıtları bir kez aktar.
+- [ ] Zamanlayıcıyı React'ten çıkar ve sohbet işçisinden ayır. İşçi tek istek işliyor ve boşta kapanıyor. Model yüklü olmadan çalışabilsin.
+- [ ] Bugünkü kayıp yollarını kapat **[O]**: kapatılmayan hatırlatma sonrakileri durduruyor, taslak metin veya açık panel hatırlatmayı susturuyor, tek seferlik hatırlatma gösterilmeden siliniyor, işlem hatası başarı sayılıyor. `Routines.tsx`
+- [ ] Bekliyor, tetiklendi ve görüldü durumları, kaçırılan görev, tekrar deneme ve sonuç kaydı.
+- [ ] Kapatınca tepsiye inme, tepside Çıkış seçeneği, isteğe bağlı Windows ile başlatma. Tepsi şu an yalnızca Hızlı erişim açıkken görünüyor.
+- [ ] "Beni 5 dakika sonra uyar" cümlesiyle hatırlatma oluşturma.
+- Bitti sayılır: pencere gizli ve model işçisi kapalıyken görev zamanında tetiklenir, uygulama yeniden açıldığında kaçırılan görev görünür.
+
+**11.2 Bildirimler**
+- [ ] Önce Windows bildirimi. Görev zamanı, uzun analiz bitişi ve onay bekleyen işlem.
+- [ ] Sessiz saatler ve gizli sohbetten bildirim üretmeme.
+
+**11.3 Telefondan erişim**
+- [ ] Uzak kanal için ayrı ve dar bir işlem listesi. `setPermission`, ekran, terminal ve dosya yazma kapalı başlar. Mevcut işçi borudan gelen her isteği yerel arayüz sayar, doğrudan ağa açılmaz.
+- [ ] İzin kaydına istek kaynağı (arayüz, zamanlayıcı, telefon) ekle. Tanınmayan işlem reddedilsin. `permissions.rs`
+- [ ] QR ile cihaz eşleştirme, cihaz başına iptal edilebilir anahtar, uzak işlemler için ayrı kayıt.
+- [ ] İstek kuyruğu ve istemci başına oturum. `Gate.pending` tek onay tutar ve araya giren her istek onu siler. Etkin sohbet seçimi veritabanında ortak tek satır.
+- [ ] Telefon arayüzü: sohbet, geçmiş, görev listesi, hatırlatma ekleme.
+- Bitti sayılır: eşleşmemiş cihaz ve listede olmayan işlem reddedilir, iptal edilen cihaz hemen düşer, acil durdurma uzak kanalı da keser.
+
+**11.4 Telefon bildirimi ve uzaktan onay**
+- [ ] Telefona bildirim. İçerikte varsayılan olarak ayrıntı gösterme.
+- [ ] Belirli bir işleme bağlı, süreli ve tek kullanımlık uzaktan onay. Kapatma ve silme gibi işlemler ilk sürümde yalnızca bilgisayardan onaylanır.
+
+**12. Proaktif asistan** (Paket 1 ve 2 bitmeden başlama, öneriler yanlış hafızaya dayanır)
+- [ ] 12.1 Sabah özeti. Görevler, hava, seçilen haber konuları. Yalnızca okuma. Hava için yapılandırılmış bir kaynak gerekir, şu an yok.
+- [ ] 12.2 Tetikleyiciler. İzlenen klasöre yeni belge, AFAD kaydı, uzun işin bitişi. Her biri ayrı izinle, varsayılan kapalı.
+- [ ] 12.3 Hafızadaki hedef ve alışkanlıklardan öneri. Önerinin nedeni gösterilir, reddedilen öneri azalır, günlük üst sınır bulunur.
+- [ ] 12.4 Takvim ve e-posta. Önce salt okunur.
+
+**Sıradan bağımsız eksikler**
+- [ ] 5. aşama: görseller dizine yalnızca OCR metniyle giriyor. Yazısız görselleri aramak için görsel anlam vektörü gerekir.
+- [ ] AFAD sorgusu "Maraş" gibi kısa adları ve il belirtilmeyen "son depremler" sorusunu karşılamıyor **[D]**.
+- [ ] İki Instagram referansını izleyip istenen davranışları ilgili aşamaya yaz.
+
+**Karar bekleyenler**
+- Telefon bağlantı yöntemi (öneri: Tailscale üzerinden web uygulaması) ve telefon türü. 11.3'ten önce.
+- `history.sqlite3` şifresiz. Yedekleme ve şifreleme kararı, 11.3'ten önce.
+
+**Doğrulama kaydı**
+- Kod incelemesi, Linux kopyasında: 75 Rust testi geçti, 2 atlandı. fmt, tsc, `test-intent.mjs` ve Chromium ile `test.mjs` geçti. Python'da 65 testin 41'i geçti, 24'ü atlandı (çoğu derlenmiş CLI olmadığı için).
+- Bu incelemede çalıştırılmayanlar: MERGEN.exe, gerçek modeller, Whisper, Windows OCR, gerçek web araması, `test-desktop.mjs`, `test-assistant.mjs` ve `check_*` betikleri.
+- Aynı günkü önceki kayıt: 75 Rust ve 60 Python testi geçti, sırasıyla 2 ve 5 atlandı. fmt, clippy, tsc, `test-intent.mjs`, `test.mjs` ve gerçek işçiyle `test-desktop.mjs` geçti.
+
+### 21 Aralık 2026 — Kullanıcı geri bildirimi sonrası doğruluk ve arayüz
+
+- Bugün ve dün sorularında Türkiye tarihi kullanılır. Güncel haberlerde tarihsiz ve tarih aralığı dışındaki sonuçlar elenir. Tek il için güncel deprem sorgusu AFAD’ın son 100 deprem tablosuna gider. Uygun kayıtlar saat, büyüklük ve derinlikle doğrudan gösterilir. Eksik kapsam ve bağlantı hatası ayrı bildirilir. Eski sonuçtan bugün deprem olmadığı çıkarımı yapılmaz. Kısa takip soruları aynı sohbet içindeki AFAD yanıtından il adını alabilir. Bu özellik genel amaçlı olay doğrulama değildir.
+- Gerçek AFAD sayfasında 21 Aralık Muradiye kayıtları tarayıcı arama hizmetiyle görüldü. Windows test sürecinde doğrudan istek zaman aşımı verdi. Paket işçisi bu durumda doğrulayamadığını söyledi. Başarı, eksik kapsam, eski kayıt ve kesinti dalları örnek tablo ile sınandı. Gerçek ağda başarılı veri alımını ayrıca doğrula.
+- Ses girişinde gürültü, tekrarlanan sözler, yankı ve düşük güven kontrolleri eklendi. Belirsiz metinler düzenleme veya iptal bekler. Kullanıcı tüm mesajları önce görmeyi seçebilir. Bu tercih yerel profilde tutulur. Fiziksel mikrofon ve hoparlör yankısı doğrulanmadı. Sesli sohbet ve Sesli oku aynı yerel erkek sesini kullanır. Türkçe Microsoft Tolga ile deneme cümlesinde orta perde 165 Hz’den 124 Hz’e indi. Uzun duraklamalar kısaltıldı. Ek ses modeli indirilmedi.
+- Soldaki Araçlar menüsü, sohbet sabitleme ve yeniden adlandırma, doğrudan projede yeni sohbet, sade mesaj kutusu, dikte dalga görünümü, ayrı sesli görüşme ve kaynaklı yanıtların liste ve tablo görünümü eklendi. Projeler sohbetleri gruplar ve kısa metin bağlamı sağlar. Belge dizini ve hafıza ortaktır.
+- Son birim testleri 75 Rust ve 60 Python başarılı, sırasıyla 2 ve 5 atlandı. Türkçe ve İngilizce örneklerle dikte, sesli sohbet, iptal, belirsiz metni silme, web takip sorusu, kaynak açma ve proje sohbeti testleri yapıldı. Son paketli MERGEN.exe ayrı WebView2 profilinde açıldı. Yeni araç düğmeleri, uygulama açma simülasyonu, boş dosya, dar görünüm, 40 MiB belgenin analizini iptal etme ve yeniden çalıştırma testi geçti. Beklenen Ankara yanıtı alındı. Önceki bölümlerdeki ses ve ekran bilgileri eski sürümlerin ölçümleridir.
+
+### 21 Aralık 2026 - Hermes, ekran yardımı ve karşılıklı sesli iletişim
+
+- Otomatik model seçimi ve açılışta qwen-fast hazırlığı korunuyor. 4 GB VRAM nedeniyle modeller sırayla yüklenir. Görüntü, karmaşık sohbet ve tekrar hızlı modele geçişte bekleme olabilir.
+- Hermes artık kullanıcının adını belirttiği uygulamayı açmayı veya kapatmayı da önerebilir. Ekran görevinde izinli pencerenin erişilebilir öğelerinden hedef seçer. Model komut çalıştırmaz. Rust izinleri, en fazla altı adım, plan incelemesi ve eyleme özel onay korunur. Serbest kabuk ve denetimsiz ajan modu kapalı.
+- Görevler paneli desteklenen başarılı Windows adımlarını kullanıcının seçimiyle yerel WebView2 profiline kaydeder. Örnek komut `Ders görevini çalıştır`. Tek seferlik ve günlük hatırlatma MERGEN açıkken çalışır. Yalnızca uygulama açan adımlar önceden açıkça seçilirse zamanında başlatılabilir. Gizli sohbette görevler kapalı. Bu özellik MERGEN katmanında, Hermes'in kendi kalıcı beceri ve cron ortamı kullanılmıyor.
+- Ekran paneli seçilen görünür pencereyi PrintWindow ve UI Automation ile okur. Hedefi vurgulama, büyütme, periyodik yenileme, görsele soru, öğeye tıklama, değer değiştirme, kaydırma, imleç ve nokta seçimi var. Her eylemde onay ve yeniden gözlem var. İşlem kimliği, başlangıç zamanı, pencere başlığı ve öğe kimliği denetlenir. Nokta işlemi eski görüntüyü reddeder. Görüntüler sohbet geçmişine eklenmez. Parola öğeleri atlanır, görüntü pikselleri sansürlenmez.
+- Sesli sohbet ve pencereye sesli yönlendirme için mikrofon açma, duraklama algılama, yerel Whisper, Windows TR/EN sesleri, yanıtı kesme, susturma ve kapatma eklendi. Canlı oturumda model bir kez hazırlanır, kapatınca bırakılır. Ctrl + Shift + X araçları durdurur.
+- Yapay Türkçe örnekte Whisper base bir sözcüğü yanlış tanıdı. Canlı kullanımda kuruluysa small öncelikli. İki örnekte small ile yazıya çeviri 6,89 ve 6,00 saniye sürdü. Bunlar yalnızca iki yerel ölçüm ve yanıt üretimi hariç. Fiziksel mikrofon, yankı, farklı aksanlar ve tüm uygulamalarda erişilebilirlik doğrulanmadı. Özel çizimli, simge durumundaki, korumalı veya başlığı değişen pencerelerde yeniden seçim gerekebilir. Serbest biçimli sınırsız masaüstü otomasyonu ve uygulama kapalıyken görevler kapsam dışında.
+- Doğrulama için `python/check_assistant.py`, `python/check_permissions.py`, `ui/test-assistant.mjs --model`, `ui/test-desktop.mjs --hermes` ve paketli Windows testi kullanılabilir. Aynı GPU'yu kullanan testleri sırayla çalıştır.
+- 21 Aralık yerel doğrulaması. 75 Rust testi geçti, 2 isteğe bağlı test atlandı. Python birim testlerinde 56 geçti, 5 atlandı. İzin ve pencere köprüsü, TR/EN web arayüzü, komut ayrıştırma ve gerçek modellerle asistan testi geçti. Geçici Windows formunda ret ve kabul, alana 42 yazma, düğmeye basma, sonuç değişimini okuma, eski görüntüyü reddetme, Hermes ile hedef seçimi ve görsel analiz doğrulandı. 1360, 1140 ve 470 pikselde üst çubuk taşmadı. Kayıtlı görevi adla başlatma, günlük hatırlatma, zamanlı açma, üretilmiş sesle konuşma, araya girme ve mikrofonu bırakma doğrulandı. Uygulama başlatma ve mikrofon girişi testte simüle edildi. Masaüstü panel testinde otomatik Hermes yönlendirmesi ve planın eylem yapılmadan iptali de geçti.
+- MERGEN.exe yeniden paketlendi. Ayrı profilde gerçek WebView2 testi yardımcı programın çıkarılmasını, üç yeni düğmeyi, TR/EN geçişini, boş dosya oluşturmayı, küçük görünümü ve büyük dosya analizinin iptal edilip yeniden başlatılmasını doğruladı. Yanıt Ankara oldu. Kullanıcının açık uygulamalarında işlem denenmedi.
+
+### 21 Aralık 2026 — Göreve göre model seçimi ve Hermes
+
+- Kullanıcı model veya ajan seçmek istemiyor. MERGEN.exe başlangıçta qwen-fast modelini arka planda hazırlar. Kısa sohbetler ve belirgin görevler doğrudan yönlendirilir. Belirsiz metinlerde yerel model zorluğu sınıflandırır. Gerektiğinde qwen-chat, görsellerde qwen-vision kullanılır. Eski masaüstü mod tercihleri yok sayılır. CLI ayrı kalır.
+- 4 GB VRAM üzerinde qwen-fast yaklaşık 2,8 GB kullandı. Aynı anda tek model yüklenir. İşçi 15 dakika boş kaldığında kapanır. Yeniden başlatma ve model değişiminde bekleme olabilir. İlk iki ön yükleme ölçümü 10,75 ve 31,14 saniye. Bunlar sabit performans garantisi değildir.
+- NousResearch Hermes Agent 0.19.0 proje içindeki .tools/hermes ortamında. Kurulum scripts/setup_hermes.py ile tekrarlanabilir. Tek yerel istek, geçici profil, kendi araçları kapalı. Tanınan Windows komutları mevcut hızlı yoldan gider. Belirsiz ve desteklenen görevlerde Hermes plan önerir. Rust doğrulaması ve plan incelemesi sonrasında her adım mevcut araç izinlerine tabidir.
+- Deneme kapsamı Not Defteri, Paint ve Hesap Makinesi açma, masaüstü listeleme, adlı klasör veya boş TXT oluşturma, hostname ve whoami. En çok altı adım. Plan eksik veya hatalı olabilir, kullanıcı incelemesi korunmalı. Serbest kabuk, silme ve kapatma ilk denemede Hermes'e açılmadı.
+- python/check_hermes.py geçici profilde iki Türkçe plan, engelleme, durdurma, klasör oluşturma reddi ve kabulü ile kısa İngilizce yanıt ve denklem için otomatik model seçimini sınar.
+- 75 Rust testi geçti, iki isteğe bağlı test atlandı. ui/test-intent.mjs, ui/test.mjs ve ui/test-desktop.mjs --hermes geçti. Gerçek modelle otomatik plan ve iptal doğrulandı. Hermes isteklerinde Ollama yerel API ile aynı GPU ve bağlam ayarlarını koruyor. Son arayüz testinde tek yükleme ve 20,5 saniyelik plan çıkarımı görüldü. İlk yükleme, Python başlatma ve model değiştirme gecikmeleri ayrıca sürüyor.
+- MERGEN.exe yeniden paketlendi. --smoke-test uygulama dosyalarını target/smoke-profile altında açar. Gerçek WebView2 ile TR/EN, boş dosya, simüle uygulama açma, belge analizini iptal edip tekrar başlatma ve Ankara yanıtı doğrulandı. Normal kullanıcı profili değiştirilmedi.
+- Kullanıcının uzun vadeli hedefi OpenAI Skydive benzeri bir akış. 9. aşamada izinli ekran algısı, hedef pencere, eylem sonucunu tekrar gözlemleme, anlık durdurma ve yön değiştirme. 10. aşamada sesle kesme ve yönlendirme. İlk yerel uygulama yukarıdaki 8–10 notlarında.
 
 ### 7. aşama — Edge ve Epic Games kapatma düzeltmesi
 
@@ -54,14 +199,14 @@ Bağlantılar kullanıcı tarafından 20 Aralık 2026'da paylaşıldı. Videolar
 5. Hibrit anlamsal belge arama (belge ve görsel) — belge arama, OCR ve görsel analiz mevcut. Görsellerin doğrudan anlamsal arama kapsamı ayrıca doğrulanmalı.
 6. Araç ve yetki yönetimi — tamamlandı.
 7. Windows ve dosya kontrolü — tamamlandı.
-8. **Hermes Agent entegrasyon testi — sıradaki aşama.**
-9. Ekran algılama ve kontrol.
-10. Sesli iletişim.
-11. Mobil erişim ve bildirimler.
+8. Hermes Agent entegrasyon testi — tamamlandı.
+9. Ekran algılama ve kontrol - seçilen pencere için yerel sürüm tamamlandı.
+10. Sesli iletişim - yerel TR/EN sürümü tamamlandı.
+11. **Mobil erişim ve bildirimler - sıradaki aşama.** Önce sağlamlaştırma paketleri 0–5.
 12. Proaktif kişisel asistan.
 
 ## Devralma notları
 
-Fotoğrafta ilk dört aşama işaretli. Beşinci aşamayla ilgili mevcut özellikler yukarıda ayrıca belirtildi. Dikte mevcut, karşılıklı sesli iletişim 10. aşamada. Yüklenen görselleri inceleme ile canlı ekran kontrolü ayrı işlevler.
+Fotoğrafta ilk dört aşama işaretli. Beşinci aşamayla ilgili mevcut özellikler yukarıda ayrıca belirtildi. Dikte ve karşılıklı sesli iletişim ayrı seçenekler. Yüklenen görselleri inceleme ile canlı ekran kontrolü ayrı işlevler.
 
-Son ara geliştirme web entegrasyonuydu. Masaüstünde Web varsayılan olarak Otomatik. Kullanıcı çevrimiçi çalışmaya izin veriyor. Kaynak sayfası okuma, alıntılar, haber başlıkları ve kısa süreli önbellek eklendi. MERGEN.exe yeniden derlendi ve Windows testi geçti. Yerel çalışma ağacında henüz commit edilmemiş değişiklikler var.
+Önceki ara geliştirmelerden biri web entegrasyonuydu. Masaüstünde Web varsayılan olarak Otomatik. Kullanıcı çevrimiçi çalışmaya izin veriyor. Kaynak sayfası okuma, alıntılar, haber başlıkları ve kısa süreli önbellek eklendi. MERGEN.exe yeniden derlendi ve Windows testi geçti. Yerel çalışma ağacında henüz commit edilmemiş değişiklikler var.

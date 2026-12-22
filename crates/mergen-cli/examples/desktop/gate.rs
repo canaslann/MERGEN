@@ -44,6 +44,14 @@ impl Gate {
         let prompt = req["prompt"].as_str().unwrap_or_default();
         let private = req["private"] == true || mergen_core::off_the_record(prompt);
         let tool = match op {
+            "screenPlan" => {
+                if policy.snapshot()?["screen"] == "block" {
+                    return Err("permission".into());
+                }
+                "hermes"
+            }
+            "screenList" | "screenRead" | "screenAct" | "screenVision" => "screen",
+            "hermesPlan" => "hermes",
             "openApp" | "closeApp" => {
                 let name = req["app"].as_str().ok_or("permission")?;
                 if name.trim().is_empty()
@@ -81,6 +89,7 @@ impl Gate {
             }
             "extractPath" => "files",
             "setPermission" => {
+                app.voice = None;
                 self.recording = None;
                 self.upload = None;
                 policy.set(
@@ -121,7 +130,26 @@ impl Gate {
                     String::new()
                 }
             ));
+            let screen_detail = json!(format!(
+                "{}\n{}  {}\n{}{}",
+                req["target"]["title"].as_str().unwrap_or(""),
+                req["kind"].as_str().unwrap_or(""),
+                req["identity"]
+                    .as_str()
+                    .and_then(|s| s.split_once('|'))
+                    .map(|(_, label)| label)
+                    .unwrap_or(""),
+                if req["x"].is_number() {
+                    format!("({},{}) ", req["x"], req["y"])
+                } else {
+                    String::new()
+                },
+                req["text"].as_str().unwrap_or("")
+            ));
             let detail = match op {
+                "screenRead" | "screenAct" => &screen_detail,
+                "screenPlan" | "screenVision" => &req["prompt"],
+                "hermesPlan" => &req["prompt"],
                 op if windows::ACTIONS.contains(&op) => &description,
                 "openApp" | "closeApp" => &req["app"],
                 "terminalInfo" => &req["command"],
@@ -156,6 +184,11 @@ impl Gate {
             return Ok(json!({"external":req["url"],"ticket":id}));
         }
         if op == "microphone" {
+            if req["live"] == true {
+                if let Some(key) = req["capture"].as_str().filter(|s| s.len() == 36) {
+                    app.voice = assistant::Speech::start(key).ok();
+                }
+            }
             self.recording = req["capture"]
                 .as_str()
                 .filter(|k| !k.is_empty())

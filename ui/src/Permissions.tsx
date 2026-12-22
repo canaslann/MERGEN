@@ -1,7 +1,7 @@
 ﻿import {useEffect,useState} from 'react'
 import {stopTools,rpc,toolName,actionName} from './chat'
 
-const tools=['web','files','microphone','clipboard','apps','terminal'] as const
+const tools=['web','files','microphone','clipboard','apps','terminal','hermes','screen'] as const
 type Policy=Record<typeof tools[number],string>&{paused:boolean,root:string,history:[number,string,string,string,string][]}
 
 export function Permissions({tr}:{tr:boolean}){

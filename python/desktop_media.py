@@ -245,14 +245,36 @@ def speech_audio(samples):
     return np.pad(audio * gain, (1600, 3200))
 
 
+def speech_like(audio):
+    """Filter stationary noise, tones and very short bursts before decoding."""
+    import numpy as np
+    frames = audio[:len(audio)//320*320].reshape(-1, 320)
+    energy = np.sqrt(np.mean(frames**2,axis=1))
+    active = frames[energy > max(.003, np.percentile(energy,95)*.13)]
+    if len(active)<10:
+        return False
+    bins = np.abs(np.fft.rfft(active*np.hanning(320),axis=1))**2
+    power = bins.sum(axis=1)+1e-10
+    speech = bins[:,3:81].sum(axis=1)/power
+    peaked = bins.max(axis=1)/power
+    if np.count_nonzero((speech>.58)&(peaked<.66))<6:
+        return False
+    env=np.sqrt(np.mean(active**2,axis=1))
+    return np.std(env) > .11*np.mean(env)
+
+
 def transcribe_speech(engine, audio):
     # Short clips can rank an unrelated language first. Compare the two
     # supported spoken languages independently of the menu language.
     _, scores = engine.auto_detect_language(audio)
     primary, other = sorted(("tr", "en"), key=scores.get, reverse=True)
 
+    quality={}
     def decode(language):
-        segments = engine.transcribe(audio, language=language, translate=False)
+        import math
+        segments = engine.transcribe(audio, language=language, translate=False, extract_probability=True)
+        probs = [getattr(s,"probability",math.nan) for s in segments if s.text.strip()]
+        quality[language]=min((p for p in probs if math.isfinite(p)),default=0.)
         return " ".join(s.text.strip() for s in segments if s.text.strip()).strip()
 
     text = decode(primary)
@@ -263,32 +285,59 @@ def transcribe_speech(engine, audio):
         text, alternative, primary = alternative, "", other
     if not text:
         return {"error":"noSpeech"}
+    import re
+    # Common subtitle hallucinations and decoder loops must never auto-send.
+    words = re.findall(r"\w+",text.casefold())
+    if not words or (len(words)>=6 and len(set(words))<=len(words)/3):
+        return {"error":"noSpeech"}
+    phrases = ("altyazı", "altyazi", "abone ol", "izlediğiniz için", "izlediginiz icin",
+               "thanks for watching", "please subscribe", "subtitles by", "müzik", "applause")
     result = {"text":text, "language":primary}
+    if (quality[primary]<.56 or scores[primary]<.45 or scores[other]>.24 or
+            any(x in text.casefold().replace("i̇","i") for x in phrases) or
+            (audio is not None and len(words)>max(4,len(audio)/16000*5.5))):
+        result["review"]=True
     if alternative and alternative.casefold() != text.casefold():
         result["alternative"] = alternative
     return result
 
 
-def dictation(req, root):
-    # Never let the inference library download a missing model.
-    model = root / "ggml-small.bin"
-    if not model.is_file():
-        model = root / "ggml-base.bin"
-    if not model.is_file():
-        return {"error": "voiceMissing"}
+def speech_model(root, live=False):
+    # Only use installed weights. Live turns favor latency on a laptop CPU.
+    names = ["ggml-small.bin", "ggml-base.bin"]
+    model = next(root / name for name in names if (root / name).is_file())
     sys.path.insert(0, str(root))
-    import numpy as np
     from pywhispercpp.model import Model
+    return Model(str(model), params_sampling_strategy=0 if live else 1,
+                 no_context=True, n_threads=4, no_speech_thold=.45, temperature_inc=0., print_progress=False, print_realtime=False,
+                 print_timestamps=False, redirect_whispercpp_logs_to=None)
+
+
+def dictation(req, root, engine=None):
+    if engine is None:
+        try:
+            engine = speech_model(root)
+        except StopIteration:
+            return {"error": "voiceMissing"}
+    import numpy as np
     samples = np.frombuffer(base64.b64decode(req["data"], validate=True), dtype="<i2")
     if len(samples) > 16000 * 65:
         return {"error": "length"}
     audio = speech_audio(samples)
-    if audio is None:
-        return {"error":"noSpeech"}
-    engine = Model(str(model), params_sampling_strategy=1, no_context=True, n_threads=4,
-                   print_progress=False, print_realtime=False, print_timestamps=False,
-                   redirect_whispercpp_logs_to=None)
+    if audio is None or not speech_like(audio):
+        return {"error": "noSpeech"}
     return transcribe_speech(engine, audio)
+
+
+def speech_session(root):
+    engine = speech_model(root, live=True)
+    for line in sys.stdin.buffer:
+        try:
+            result = dictation(json.loads(line), root, engine)
+        except Exception:
+            result = {"error": "voiceMissing"}
+        print(json.dumps(result), flush=True)
+        del line, result
 
 
 def media(req, root):

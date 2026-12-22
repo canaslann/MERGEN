@@ -9,7 +9,9 @@ using System.Windows.Forms;
 static class Program
 {
     internal static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
-    internal static readonly string Home = Path.Combine(
+    internal static readonly string Home = Environment.GetCommandLineArgs().Contains("--smoke-test")
+        ? Path.Combine(Root, "target", "smoke-profile")
+        : Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MERGEN");
     internal static readonly string Bundle = Path.Combine(Home, "app",
         typeof(Program).Module.ModuleVersionId.ToString("N"));

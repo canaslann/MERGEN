@@ -14,9 +14,13 @@ use std::{
 
 // CLI notifications must not be mixed into the response stream.
 macro_rules! println { ($($args:tt)*) => { eprintln!($($args)*) }; }
+#[path = "desktop/assistant.rs"]
+mod assistant;
 #[allow(dead_code)]
 #[path = "../src/documents.rs"]
 mod documents;
+#[path = "desktop/hermes.rs"]
+mod hermes;
 #[path = "desktop/media.rs"]
 mod media;
 #[path = "../src/recall.rs"]
@@ -55,10 +59,12 @@ fn memories(db: &History) -> Result<Value> {
 }
 
 struct App {
+    voice: Option<assistant::Speech>,
     web_cache: Option<(String, Instant, Value)>,
     manager: ModelManager,
     chats: Option<saved_chats::Chats>,
     runtime: Option<Runtime>,
+    warmup: Option<std::thread::JoinHandle<Option<(Runtime, bool)>>>,
     vision: Option<mergen_core::ollama_engine::VisionRunner>,
     cpu_only: bool,
 }
@@ -90,11 +96,6 @@ fn low_vram() -> bool {
 }
 
 fn route(req: &Value) -> &'static str {
-    match req["mode"].as_str() {
-        Some("thinking") => return "qwen-chat",
-        Some("fast") => return "qwen-fast",
-        _ => {}
-    }
     let prompt = req["prompt"]
         .as_str()
         .unwrap_or("")
@@ -140,15 +141,46 @@ fn route(req: &Value) -> &'static str {
 }
 
 impl App {
-    fn routed(&self, req: &Value) -> Result<&'static str> {
-        let chosen = route(req);
-        if chosen == "qwen-chat"
-            && req["mode"] != "thinking"
-            && !self.manager.snapshot()?.models().contains_key(chosen)
-        {
+    fn collect_warmup(&mut self) {
+        if let Some(job) = self.warmup.take() {
+            if let Ok(Some((runtime, cpu))) = job.join() {
+                self.runtime = Some(runtime);
+                self.cpu_only = cpu;
+            }
+        }
+    }
+
+    fn routed(&mut self, req: &Value) -> Result<&'static str> {
+        let prompt = req["prompt"].as_str().unwrap_or("");
+        let available = self
+            .manager
+            .snapshot()?
+            .models()
+            .get("qwen-chat")
+            .is_some_and(|m| matches!(m.status(), FileStatus::Available { .. }));
+        if !available {
             return Ok("qwen-fast");
         }
-        Ok(chosen)
+        if route(req) == "qwen-chat" {
+            return Ok("qwen-chat");
+        }
+        if prompt.split_whitespace().count() >= 4 || prompt.contains(['=', '+', '*']) {
+            self.collect_warmup();
+            let active = self
+                .runtime
+                .as_ref()
+                .and_then(|r| r.loaded_model())
+                .map(|m| m.id());
+            let router = if active == Some("qwen-chat") {
+                "qwen-chat"
+            } else {
+                "qwen-fast"
+            };
+            if self.load(router)?.needs_reasoning(prompt).unwrap_or(false) {
+                return Ok("qwen-chat");
+            }
+        }
+        Ok("qwen-fast")
     }
 
     fn fast_image(
@@ -157,6 +189,7 @@ impl App {
         images: &[&str],
         evidence: &str,
     ) -> Result<(String, u64)> {
+        self.collect_warmup();
         if self.vision.is_none() {
             self.runtime = None;
             let registry = self.manager.snapshot()?;
@@ -178,6 +211,7 @@ impl App {
     }
 
     fn load(&mut self, id: &str) -> Result<&Runtime> {
+        self.collect_warmup();
         self.vision = None;
         if self
             .runtime
@@ -213,6 +247,9 @@ impl App {
     }
 
     fn models(&mut self, req: &Value, op: &str) -> Result<Value> {
+        if op != "models" || self.warmup.as_ref().is_some_and(|j| j.is_finished()) {
+            self.collect_warmup();
+        }
         let id = req["id"].as_str().unwrap_or_default();
         match op {
             "register" => self
@@ -268,7 +305,7 @@ impl App {
         };
         let gpu = self.runtime.as_ref().and_then(|r| r.gpu_memory().ok());
         Ok(
-            json!({"rows":rows,"selected":registry.active().map(|m| m.id()),"loaded":loaded,"gpu":gpu}),
+            json!({"preloading":self.warmup.is_some(),"rows":rows,"selected":registry.active().map(|m| m.id()),"loaded":loaded,"gpu":gpu}),
         )
     }
 
@@ -366,10 +403,10 @@ impl App {
         if !private && retain {
             self.normal()?;
         }
-        let model = self.routed(req)?;
         if !private && retain && web::enabled(req, prompt) {
-            return self.web_turn(req, prompt, model);
+            return self.web_turn(req, prompt);
         }
+        let model = self.routed(req)?;
         self.load(model)?;
         let runtime = self.runtime.as_ref().unwrap();
         let mut session = runtime.conversation()?;
@@ -494,12 +531,40 @@ impl App {
                 input["ocrOnly"] = json!(true);
                 return media::process(&input);
             }
+            "voiceEnd" => {
+                if self
+                    .voice
+                    .as_ref()
+                    .is_some_and(|v| req["capture"] == v.capture)
+                {
+                    self.voice = None;
+                }
+                return Ok(json!(true));
+            }
+            "dictate" if req["live"] == true => {
+                let capture = req["capture"]
+                    .as_str()
+                    .filter(|s| s.len() == 36)
+                    .ok_or("permission")?;
+                if !self.voice.as_ref().is_some_and(|v| v.capture == capture) {
+                    self.voice = Some(assistant::Speech::start(capture)?);
+                }
+                let result = self.voice.as_mut().unwrap().transcribe(req);
+                if result.is_err() {
+                    self.voice = None;
+                }
+                return result;
+            }
             "extract" | "dictate" => return media::process(req),
             "models" | "register" | "select" | "clear" | "remove" | "load" | "unload" => {
                 return self.models(req, op)
             }
             "files" | "addFile" | "dropFile" | "searchFile" | "askFile" => {
                 return self.docs(op, req["arg"].as_str().unwrap_or_default())
+            }
+            "hermesPlan" | "screenPlan" => return hermes::plan(self, req),
+            "speak" | "screenList" | "screenRead" | "screenAct" | "screenVision" => {
+                return assistant::run(self, req, op)
             }
             "chat" => return self.chat(req),
             "private" => {
@@ -600,10 +665,22 @@ fn main() -> Result<()> {
     let policy = Permissions::open(&home.join("permissions.sqlite"))?;
     let mut gate = Gate::default();
     let mut app = App {
+        voice: None,
         web_cache: None,
         manager: ModelManager::new("data/engine-test"),
         chats: None,
         runtime: None,
+        warmup: (std::env::var("MERGEN_PRELOAD").as_deref() == Ok("1")).then(|| {
+            std::thread::spawn(|| {
+                let cpu = low_vram();
+                let engine = OllamaEngine::start_with_cpu_only(".tools/ollama", cpu).ok()?;
+                let mut runtime = ModelRuntime::new(engine);
+                runtime
+                    .load(&ModelManager::new("data/engine-test"), Some("qwen-fast"))
+                    .ok()?;
+                Some((runtime, cpu))
+            })
+        }),
         vision: None,
         cpu_only: false,
     };
@@ -617,6 +694,8 @@ fn main() -> Result<()> {
             Err(err) => {
                 let reason = err.to_string();
                 let code = match reason.as_str() {
+                    "focus" | "blocked" | "unsupported" | "timeout" | "hermesMissing"
+                    | "hermesFailed" => reason.as_str(),
                     "changed" | "folder" | "permission" | "length" | "duplicate" | "history"
                     | "invalidFile" | "emptyFile" | "ocrUnavailable" | "voiceMissing"
                     | "noSpeech" | "fileQuestion" => reason.as_str(),
@@ -636,7 +715,7 @@ fn main() -> Result<()> {
 mod routing_tests {
     use super::*;
     #[test]
-    fn bilingual_auto_and_overrides() {
+    fn bilingual_auto_ignores_legacy_overrides() {
         assert_eq!(route(&json!({"prompt":"Hello"})), "qwen-fast");
         assert_eq!(
             route(&json!({"prompt":"Algoritmayı adım adım incele"})),
@@ -648,11 +727,11 @@ mod routing_tests {
         );
         assert_eq!(
             route(&json!({"prompt":"Debug this","mode":"fast"})),
-            "qwen-fast"
+            "qwen-chat"
         );
         assert_eq!(
             route(&json!({"prompt":"Selam","mode":"thinking"})),
-            "qwen-chat"
+            "qwen-fast"
         );
     }
 }

@@ -5,8 +5,8 @@ import type {Language} from './languages'
 
 export type Project={id:string,name:string,chats:string[],context?:string}
 
-export function Projects({language,items,save,chats,open}:{
-  language:Language,items:Project[],save:(next:Project[])=>void,chats:Chat[],open:(chat:Chat)=>void
+export function Projects({language,items,save,chats,open,start}:{
+  start:(id:string)=>void,language:Language,items:Project[],save:(next:Project[])=>void,chats:Chat[],open:(chat:Chat)=>void
 }){
   const tr=language==='tr'
   const [name,setName]=useState('')
@@ -40,6 +40,7 @@ export function Projects({language,items,save,chats,open}:{
             const rest=items.filter(p=>p!==current)
             save(rest);select(rest[0]?.id);setRemove(false)
           }}>{tr?'Sil':'Delete'}</button></div></>:<>
+        <button className="projectStart" onClick={()=>start(current.id)}><Plus/>{tr?'Bu projede sohbet başlat':'Start chat in this project'}</button>
         <label className="projectNote">{tr?'Proje bağlamı':'Project context'}
           <textarea rows={2} maxLength={140} value={current.context||''}
             placeholder={tr?'Hedef, ekip veya proje terimleri…':'Goals, people or terms for this project…'}

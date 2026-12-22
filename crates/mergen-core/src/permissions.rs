@@ -4,7 +4,9 @@ use std::path::Path;
 
 pub struct Permissions(Connection);
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const TOOLS: [&str; 6] = [
+const TOOLS: [&str; 8] = [
+    "screen",
+    "hermes",
     "web",
     "files",
     "microphone",
@@ -126,7 +128,8 @@ impl Permissions {
         } else if mode == "ask"
             || matches!(
                 action,
-                "editText"
+                "screenAct"
+                    | "editText"
                     | "recycleDocument"
                     | "closeApp"
                     | "dropFile"

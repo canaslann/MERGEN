@@ -35,11 +35,11 @@ def icon():
     draw.rounded_rectangle((0, 0, 399, 399), 88, "#101114")
     # Same facets as ui/mark.svg, inset on a dark Windows tile.
     for color, points in [
-        ("#60e4c9", [(1,31),(10,4),(20,16),(30,4),(39,31),(31,31),(27,17),
+        ("#b9a5fe", [(1,31),(10,4),(20,16),(30,4),(39,31),(31,31),(27,17),
                      (20,26),(13,17),(9,31)]),
-        ("#249e91", [(10,4),(13,17),(9,31),(1,31)]),
-        ("#249e91", [(30,4),(27,17),(31,31),(39,31)]),
-        ("#a4fae4", [(20,16),(30,4),(27,17),(20,26)])]:
+        ("#8264d1", [(10,4),(13,17),(9,31),(1,31)]),
+        ("#8264d1", [(30,4),(27,17),(31,31),(39,31)]),
+        ("#ebe5ff", [(20,16),(30,4),(27,17),(20,26)])]:
         draw.polygon([(40+8*x,60+8*y) for x,y in points],fill=color)
     image.save(OUT / "mergen.ico", sizes=[(s,s) for s in (16,24,32,48,64,128,256)])
 
@@ -52,7 +52,16 @@ def build():
     recycle = ROOT / "target/release/examples/mergen_recycle.exe"
     subprocess.run([compiler, "/nologo", "/target:winexe", "/platform:x64",
                     "/out:" + str(recycle), ROOT / "ui/windows/Recycle.cs"], check=True)
+    assistant = recycle.with_name("mergen_assistant.exe")
+    metadata = Path(os.environ["WINDIR"]) / "System32/WinMetadata"
+    refs = [compiler.parent / "WPF" / (x + ".dll") for x in ("UIAutomationClient","UIAutomationTypes","WindowsBase")]
+    refs += [metadata / ("Windows." + x + ".winmd") for x in ("Foundation","Media","Storage")]
+    subprocess.run([compiler, "/nologo", "/target:exe", "/platform:x64", "/optimize+",
+                    "/reference:System.Web.Extensions.dll", "/reference:System.Runtime.dll",
+                    "/reference:System.Runtime.WindowsRuntime.dll", *["/reference:"+str(r) for r in refs],
+                    "/out:"+str(assistant), ROOT / "ui/windows/Assistant.cs"], check=True)
     resources = {file.name:file for file in [
+        assistant,
         recycle,
         OUT / "Microsoft.Web.WebView2.Core.dll", OUT / "Microsoft.Web.WebView2.WinForms.dll",
         OUT / "WebView2Loader.dll", OUT / "LICENSE.txt", ROOT / "target/release/examples/desktop_worker.exe"

@@ -45,7 +45,7 @@ class SearchTests(unittest.TestCase):
 
     @patch.object(web, "web_read")
     def test_news(self, read):
-        now = datetime.datetime.now().astimezone()
+        now = web.web_now()
         read.return_value = f"""<rss><channel><item><title>Mars news</title>
         <description>Mars rover</description><link>https://example.org</link>
         <pubDate>{format_datetime(now)}</pubDate></item></channel></rss>"""
@@ -82,3 +82,29 @@ class SearchTests(unittest.TestCase):
 
     def test_timeout_keeps_completed_results(self):
         self.assertEqual(web.web_parallel([(str, 42), (web.time.sleep, 1)], 0.2), ["42", None])
+
+    @patch.object(web,"web_read")
+    def test_earthquakes(self,read):
+        now=datetime.datetime(2026,12,21,18,tzinfo=web.TRT)
+        def row(day,loc,mag):
+            return "<tr>"+"".join("<td>"+v+"</td>" for v in [day+" 17:43:10","38","43","7.0","ML",mag,loc])+"</tr>"
+        read.return_value=row("2026-12-21","Muradiye (Van)","1.3")+row("2026-12-21","Maden (Elazığ)","4.1")+row("2023-12-21","Muradiye (Van)","5.9")
+        with patch.object(web,"web_now",return_value=now):
+            for q in ["vanda deprem olmus bugun bir sey olmus mu arastir","Van’da bugün deprem oldu mu?", "Van deprem son dakika"]:
+                result=web.web_search(q)
+                self.assertIn("Muradiye",result["direct"])
+                self.assertIn("1.3",result["direct"])
+                self.assertNotIn("4.1",result["direct"])
+                self.assertNotIn("5.9",result["direct"])
+                self.assertTrue(result["fresh"])
+            self.assertIn("kapsamayabilir", web.web_search("Dün Van deprem")["direct"])
+            read.side_effect=TimeoutError
+            self.assertIn("doğrulayamıyorum",web.web_search("Van deprem bugün")["direct"])
+            read.assert_called_with(web.AFAD)
+
+    @patch.object(web,"web_read")
+    def test_no_stale_or_undated_news(self,read):
+        read.return_value="""<a href="https://example.org" class='result-link'>Ankara 2023</a>
+        <td class='result-snippet'>Ankara haberleri</td>"""
+        for q in ["Ankara bugün","Ankara bugun", "Ankara yesterday","Ankara güncel"]:
+            self.assertEqual(web.web_search(q)["items"],[])

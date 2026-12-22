@@ -144,3 +144,12 @@ export function plan(prompt:string):Step[]|undefined{
   }
   return steps as Step[]
 }
+
+// Only ambiguous, action-oriented requests enter the planner. It gets no
+// previous messages, attachments, search results or clipboard data.
+export function needsPlanner(prompt:string){
+  const s=prompt.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/ı/g,'i')
+  if(prompt.length>600||/[\r\n\`"<>]/.test(prompt)||/(?:^|\s)(?:nasil|neden|asla|sakin|ornek|eger|anlat|acikla|yapma|acma|olusturma|gosterme|acmayi|acmak|gostermek|olusturmak|sil|how|why|explain|delete|remove|never|don't|do not|if)\b/.test(s))return false
+  return /(?:uygulama|program|uygulamasi|application|masa ?ustu|desktop|not defteri|notepad|hesap makinesi|calculator|paint|bilgisayar\w* adi|kullanici adi|computer name|username)/.test(s)
+    && /\b(?:ac|kapat|close|baslat|getir|goster|listele|sirala|olustur|hazirla|kur|yarat|yap|open|launch|show|list|create|make|start)\w*\b/.test(s)
+}

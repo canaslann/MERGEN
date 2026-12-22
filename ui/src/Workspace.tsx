@@ -9,7 +9,7 @@ type Memory={id:number,label:string,value:string,auto:boolean,inactive:boolean}
 type Profile={items:Memory[],enabled:boolean,bytes:number}
 type Files={files:{path:string,id:string}[],message?:string}
 type Docs={hits?:{source:string,text:string}[],answer?:string,indexing?:boolean}
-type Models={rows:{id:string,path:string,name?:string,bytes:number}[],loaded?:string,selected?:string,gpu?:number[]}
+type Models={rows:{id:string,path:string,name?:string,bytes:number}[],loaded?:string,preloading?:boolean,gpu?:number[]}
 const bytes=(value:string)=>new TextEncoder().encode(value).length
 const mb=(value:number)=>Math.round(value/1048576)+' MB'
 const filename=(path:string)=>path.split(/[\\/]/).pop()
@@ -43,8 +43,6 @@ export function Workspace({page,language,stats}:{page:Page,language:Language,sta
     void poll()
     return ()=>{live=false;clearTimeout(timer)}
   },[page])
-  const [path,setPath]=useState('')
-  const [id,setId]=useState('')
   const [confirm,setConfirm]=useState<{message:string,run:()=>void}>()
   async function run(work:()=>Promise<void>){
     if(busy)return
@@ -77,12 +75,14 @@ export function Workspace({page,language,stats}:{page:Page,language:Language,sta
       }
     })
   }
-  function model(op='models',key=''){
-    void run(async()=>{
-      setModels(await rpc<Models>({op,id:key,path}))
-      if(op==='register'){setId('');setPath('')}
-    })
+  function model(){
+    void run(async()=>setModels(await rpc<Models>({op:'models'})))
   }
+  useEffect(()=>{
+    if(!models?.preloading)return
+    const timer=setTimeout(model,1200)
+    return ()=>clearTimeout(timer)
+  },[models])
   useEffect(()=>{
     if(page==='memory')memory()
     if(page==='docs')documents()
@@ -145,7 +145,7 @@ export function Workspace({page,language,stats}:{page:Page,language:Language,sta
       </div>}
     </>}
     {page==='model'&&models&&<>
-      <div className="feature"><Cpu/><span>{models.loaded||t.idle}
+      <div className="feature"><Cpu/><span>{models.preloading?(tr?'Model hazırlanıyor…':'Preparing model…'):models.loaded||t.idle}
         <small>{models.gpu?(models.gpu[0]>0?t.gpu+' · '+mb(models.gpu[0])+' / '+mb(models.gpu[1]):'CPU · '+mb(models.gpu[1])):t.local}</small></span>
         <button className="icon" title={t.reload} aria-label={t.reload} onClick={()=>model()}><RefreshCw/></button>
       </div>
@@ -158,18 +158,9 @@ export function Workspace({page,language,stats}:{page:Page,language:Language,sta
         <span>{language==='tr'?'Ortalama hız':'Average speed'}<b>{(stats.tokens*1000/Math.max(stats.ms,1)).toFixed(1)} token/s</b></span></>}</div>
       <small>{t.modelHint}</small>
       {models.rows.map(item=><div className="modelRow" key={item.id}>
-        <strong>{item.id} {item.id===models.selected&&<em>· {t.selected}</em>} <small>{item.bytes?mb(item.bytes):t.missing}</small></strong>
+        <strong>{item.id} {item.id===models.loaded&&<em>· {tr?'Etkin':'Active'}</em>} <small>{item.bytes?mb(item.bytes):t.missing}</small></strong>
         <details><summary>{item.name||filename(item.path)}</summary><small>{item.path}</small></details>
-        <div className="buttons">
-          <button onClick={()=>model(item.id===models.selected?'clear':'select',item.id)}>{item.id===models.selected?t.unselect:t.select}</button>
-          <button className="soft" disabled={!item.bytes&&models.loaded!==item.id} onClick={()=>model(item.id===models.loaded?'unload':'load',item.id)}>{item.id===models.loaded?t.unload:t.load}</button>
-          <button aria-label={t.remove} className="icon" onClick={()=>ask(item.id+' · '+t.removeHint,()=>model('remove',item.id))}><Trash2/></button>
-        </div>
       </div>)}
-      <button onClick={()=>void run(async()=>setPath(await rpc<string>('model')))}><Plus/>{t.pickModel}</button>
-      {path&&<form onSubmit={e=>{e.preventDefault();model('register',id.trim())}}><small>{path}</small>
-        <input required aria-label={t.id} placeholder={t.id} value={id} onChange={e=>setId(e.target.value)}/>
-        <button className="soft">{t.register}</button></form>}
     </>}
     {page==='help'&&<>
       {[[t.send,'Enter'],[t.newLine,'Shift + Enter'],[t.search,'Ctrl + K'],[t.newChat,'Ctrl + Shift + O'],[t.shortcuts,'/'],[t.stop,'Esc']].map(([name,key])=><div className="entry" key={key}>{name}<kbd>{key}</kbd></div>)}

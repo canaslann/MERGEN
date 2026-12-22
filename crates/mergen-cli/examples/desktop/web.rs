@@ -17,6 +17,7 @@ pub(super) fn enabled(req: &Value, prompt: &str) -> bool {
     if [
         "password",
         "şifre",
+        "sifre",
         "parola",
         "token=",
         "api key",
@@ -62,6 +63,30 @@ pub(super) fn enabled(req: &Value, prompt: &str) -> bool {
                 "fiyatı",
                 "güncel",
                 "bugün",
+                "bugun",
+                "dun",
+                "sonuc",
+                "arastir",
+                "araştırır",
+                "arastirir",
+                "guncel",
+                "simdi",
+                "şimdi",
+                "deprem",
+                "depremi",
+                "depremler",
+                "sarsıntı",
+                "earthquake",
+                "earthquakes",
+                "afad",
+                "olmuş",
+                "olmus",
+                "araştırabilir",
+                "arastirabilir",
+                "canlı",
+                "headlines",
+                "now",
+                "live",
                 "son",
                 "dün",
                 "ara",
@@ -94,6 +119,11 @@ pub(super) fn enabled(req: &Value, prompt: &str) -> bool {
                 "why",
             ];
             q.contains("ne zaman")
+                || q.contains("az önce")
+                || q.contains("az once")
+                || words.iter().any(|w| {
+                    w.starts_with("bugün") || w.starts_with("bugun") || w.starts_with("deprem")
+                })
                 || words.iter().any(|w| cues.contains(w))
                 || [
                     "what is ",
@@ -116,7 +146,7 @@ pub(super) fn enabled(req: &Value, prompt: &str) -> bool {
 }
 
 impl App {
-    pub(super) fn web_turn(&mut self, req: &Value, prompt: &str, model: &str) -> Result<Value> {
+    pub(super) fn web_turn(&mut self, req: &Value, prompt: &str) -> Result<Value> {
         let start = Instant::now();
         emit(json!({"progress":{"phase":"web","percent":10}}))?;
         let cached = self.web_cache.as_ref().filter(|(key, time, _)| {
@@ -140,21 +170,28 @@ impl App {
         let mut answer = String::new();
         let mut first = None;
         if rows.is_empty() {
+            let direct = web["direct"].as_str();
             let msg = if req["lang"] == "tr" {
-                "İlgili web kaynağına ulaşamadım. Sorunu farklı sözcüklerle tekrar dene veya çevrimdışı yanıt için Web’i kapat."
+                "Bu soruyu güvenilir bir web kaynağından doğrulayamadım. Güncel bilgi eksik."
             } else {
-                "No relevant web sources were available. Try a different query or switch Web off for a local answer."
+                "I could not verify this with a relevant web source."
             };
-            chunk(msg)?;
+            chunk(direct.unwrap_or(msg))?;
             return Ok(
                 json!({"web":web,"unsaved":true,"tokens":0,"context":0,"ms":start.elapsed().as_millis()}),
             );
         }
         emit(json!({"progress":{"phase":"write","percent":70}}))?;
         let search_ms = start.elapsed().as_millis();
-        let tokens = if web["headlines"] == true && rows.iter().all(|row| row["page"] != true) {
+        let mut model = "web";
+        let tokens = if let Some(direct) = web["direct"].as_str() {
+            answer.push_str(direct);
+            first = Some(start.elapsed().as_millis());
+            chunk(&answer)?;
+            0
+        } else if web["headlines"] == true && rows.iter().all(|row| row["page"] != true) {
             answer.push_str(if web["lang"] == "tr" {
-                "Haber metinlerine erişemedim. Arama sonuçlarındaki başlıklar:"
+                "Yalnızca tarihli başlıklara ulaşabildim. Ayrıntıları doğrulayamadım."
             } else {
                 "Only headlines were available from the search results:"
             });
@@ -170,6 +207,7 @@ impl App {
             chunk(&answer)?;
             0
         } else {
+            model = self.routed(req)?;
             let session = self.load(model)?.conversation()?;
             let budget = (2050 - prompt.len()) / rows.len();
             let excerpts: Vec<_> = rows
@@ -233,6 +271,12 @@ mod tests {
     #[test]
     fn modes_and_local_boundaries() {
         let auto = json!({"web":"auto"});
+        assert!(enabled(
+            &auto,
+            "Vanda deprem olmus bugun bir sey olmus mu arastir"
+        ));
+        assert!(enabled(&auto, "Van’da sarsıntı olmuş"));
+        assert!(!enabled(&auto, "bugun sifre nedir?"));
         assert!(enabled(&auto, "Fotosentez nedir?"));
         assert!(enabled(&auto, "Fotosentez nasıl gerçekleşir?"));
         assert!(enabled(&auto, "Tell me about photosynthesis"));

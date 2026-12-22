@@ -1,5 +1,6 @@
-import {copyText} from './chat'
-import {useEffect,useState} from 'react'
+import {speechParts,speechText} from './speechText'
+import {copyText,rpc} from './chat'
+import {useEffect,useRef,useState} from 'react'
 import {Check,Copy,Volume2,VolumeX} from 'lucide-react'
 import type {Language} from './languages'
 
@@ -30,32 +31,83 @@ export function Answer({text,copy,web}:{text:string,copy:string,web?:import('./c
       }}>{token}</button>
     })}</span>
   }
-  return <>{text.split('```').map((block,i)=>i%2?<Code key={i} block={block} copy={copy}/>:
-    <span key={i}>{block.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part,j)=>
-      j%2?(part.startsWith('`')?<code key={j}>{part.slice(1,-1)}</code>:<b key={j}>{part.slice(2,-2)}</b>):cite(part,j))}</span>)}</>
+  function inline(line:string){
+    return line.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part,j)=>
+      j%2?(part.charCodeAt(0)===96?<code key={j}>{part.slice(1,-1)}</code>:<b key={j}>{part.slice(2,-2)}</b>):cite(part,j))
+  }
+  function prose(block:string){
+    const result=[]
+    const lines=block.split(/\r?\n/)
+    const cells=(line:string)=>line.trim().replace(/^\||\|$/g,'').split('|').map(s=>s.trim())
+    for(let i=0;i<lines.length;){
+      const line=lines[i],key=i
+      i++
+      if(!line.trim())continue
+      if(line.includes('|')&&lines[i]?.includes('|')&&cells(lines[i]).every(cell=>/^:?-{3,}:?$/.test(cell))){
+        i++
+        const rows=[]
+        while(i<lines.length&&lines[i].includes('|'))rows.push(cells(lines[i++]))
+        result.push(<div className="tableClip" key={key}><table>
+          <thead><tr>{cells(line).map((c,n)=><th key={n}>{inline(c)}</th>)}</tr></thead>
+          <tbody>{rows.map((r,n)=><tr key={n}>{r.map((c,j)=><td key={j}>{inline(c)}</td>)}</tr>)}</tbody>
+        </table></div>)
+      }else if(/^#{1,6} /.test(line))result.push(<h3 key={key}>{inline(line.replace(/^#+ +/,''))}</h3>)
+      else if(/^> /.test(line))result.push(<blockquote key={key}>{inline(line.slice(2))}</blockquote>)
+      else if(/^\s*(?:[-*+]|\d+[.)])\s+/.test(line)){
+        const ordered=/^\s*\d/.test(line)
+        const Tag=ordered?'ol':'ul'
+        const marker=ordered?/^\s*\d+[.)]\s+/:/^\s*[-*+]\s+/
+        const items=[line]
+        while(i<lines.length&&marker.test(lines[i]))items.push(lines[i++])
+        result.push(<Tag key={key} start={ordered?parseInt(line):undefined}>{items.map((v,n)=><li key={n}>{inline(v.replace(marker,''))}</li>)}</Tag>)
+      }else result.push(<p key={key}>{inline(line)}</p>)
+    }
+    return result
+  }
+  return <>{text.split("```").map((block,i)=>i%2?<Code key={i} block={block} copy={copy}/>:<div className="prose" key={i}>{prose(block)}</div>)}</>
 }
 
 export function ReadAloud({language,answer}:{language:Language,answer:string}){
   const [speaking,set]=useState(false)
-  const [voices,update]=useState<SpeechSynthesisVoice[]>([])
-  const synth=window.speechSynthesis
+  const [failed,warn]=useState(false)
+  const cancel=useRef<()=>void>(()=>{})
+  const tr=language==='tr'
+  const lang=/[çğıİöşü]|\b(ve|bir|bu|ile|ben|olan|merhaba|ancak|bugun|kadar)\b/i.test(answer)?'tr':/\b(the|is|are|you|your|this|hello)\b/i.test(answer)?'en':language
+  const title=tr?(speaking?'Okumayı durdur':'Sesli oku'):(speaking?'Stop reading':'Read aloud')
   useEffect(()=>{
-    if(!synth)return
-    function refresh(){update(synth.getVoices().filter(v=>v.localService))}
-    refresh()
-    synth.addEventListener('voiceschanged',refresh)
-    return ()=>synth.removeEventListener('voiceschanged',refresh)
-  },[synth])
-  const lang=/[çğıİöşü]|\b(ve|bir|bu|ile|ben|olan|merhaba|ancak)\b/i.test(answer)?'tr':'en'
-  const voice=voices.find(v=>v.lang.startsWith(lang))
-  if(!voice)return null
-  const title=language==='tr'?(speaking?'Okumayı durdur':'Sesli oku'):(speaking?'Stop reading':'Read aloud')
-  return <button title={title} aria-label={title} onClick={()=>{
-    synth.cancel()
-    if(speaking){set(false);return}
-    const phrase=new SpeechSynthesisUtterance(answer)
-    phrase.voice=voice;phrase.lang=voice.lang
-    phrase.onend=phrase.onerror=()=>set(false)
-    set(true);synth.speak(phrase)
-  }}>{speaking?<VolumeX/>:<Volume2/>}</button>
+    const stop=()=>cancel.current()
+    for(const event of ['mergen-stop','mergen-quiet','pagehide'])window.addEventListener(event,stop)
+    return ()=>{
+      for(const event of ['mergen-stop','mergen-quiet','pagehide'])window.removeEventListener(event,stop)
+      stop()
+    }
+  },[])
+  async function read(){
+    if(speaking){cancel.current();return}
+    window.dispatchEvent(new Event('mergen-quiet'))
+    const ctx=new AudioContext()
+    let stopped=false,finish:(()=>void)|undefined
+    const stop=cancel.current=()=>{
+      if(stopped)return
+      stopped=true;finish?.();void ctx.close();set(false)
+    }
+    set(true);warn(false)
+    try{
+      await ctx.resume()
+      for(const text of speechParts(speechText(answer,lang))){
+        if(stopped)break
+        const response=await rpc<{audio:string}>({op:'speak',lang,text})
+        if(stopped)break
+        const bytes=Uint8Array.from(atob(response.audio),c=>c.charCodeAt(0))
+        const buffer=await ctx.decodeAudioData(bytes.buffer)
+        if(stopped)break
+        const player=ctx.createBufferSource()
+        player.buffer=buffer;player.connect(ctx.destination)
+        await new Promise<void>(done=>{finish=done;player.onended=()=>done();player.start()})
+      }
+    }catch{if(!stopped)warn(true)}
+    finally{stop()}
+  }
+  return <><button title={title} aria-label={title} onClick={()=>void read()}>{speaking?<VolumeX/>:<Volume2/>}</button>
+    {failed&&<small>{tr?'Ses üretilemedi.':'Speech unavailable.'}</small>}</>
 }

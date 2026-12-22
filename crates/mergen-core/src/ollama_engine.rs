@@ -148,6 +148,33 @@ fn model_options(name: &str) -> Value {
 }
 
 impl crate::model_runtime::ModelRuntime<OllamaEngine> {
+    /// Constrain the routing turn to one token. It cannot emit commands.
+    pub fn needs_reasoning(&self, prompt: &str) -> io::Result<bool> {
+        let m = self
+            .ready_handle()
+            .ok_or_else(|| io::Error::other("Model not ready"))?;
+        let mut body = m.chat_body(prompt, false)?;
+        body["messages"] = json!([
+            {"role":"system","content":"Classify the task. Output 1 for complex reasoning, math problems, debugging, planning with constraints, technical design or detailed comparisons. Output 0 for simple chat, facts, definitions, translation, rewriting, summarization or straightforward requests. Return only 0 or 1."},
+            {"role":"user","content":prompt.chars().take(900).collect::<String>()}
+        ]);
+        body["format"] = json!({"type":"integer","enum":[0,1]});
+        body["options"]["num_predict"] = json!(3);
+        body["options"]["temperature"] = json!(0);
+        body["keep_alive"] = json!(-1);
+        let response = m
+            .service
+            .request("POST", "/api/chat", Some(&body), REQUEST_TIMEOUT)?;
+        Ok(response["message"]["content"].as_str().unwrap_or("").trim() == "1")
+    }
+
+    pub fn local_endpoint(&self) -> io::Result<(SocketAddr, &str, &Value)> {
+        let model = self
+            .ready_handle()
+            .ok_or_else(|| io::Error::other("Model not ready"))?;
+        Ok((model.service.address, &model.name, &model.options))
+    }
+
     pub fn supports_live_chat(&self) -> bool {
         self.ready_handle()
             .is_some_and(|model| model.name.eq_ignore_ascii_case(INSTRUCT))
@@ -1278,7 +1305,13 @@ mod windows_job {
         }
         pub fn assign_current(&self) -> io::Result<()> {
             // SAFETY: the pseudo handle denotes this process and the job is alive.
-            if unsafe { AssignProcessToJobObject(self.0, windows_sys::Win32::System::Threading::GetCurrentProcess()) } == 0 {
+            if unsafe {
+                AssignProcessToJobObject(
+                    self.0,
+                    windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                )
+            } == 0
+            {
                 return Err(io::Error::last_os_error());
             }
             Ok(())

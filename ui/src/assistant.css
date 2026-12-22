@@ -1,0 +1,74 @@
+.assistBar{display:flex;align-items:center;gap:6px;margin-left:6px}
+.assistBar button,.desk button,.voiceStrip button,.taskDue button{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:13px;line-height:1.35;border:1px solid #ffffff10;border-radius:11px;padding:9px 12px;color:#dce4eb;background:#202329;transition:background .15s}
+.assistBar button{background:transparent;border-color:transparent;color:#bdc3ce}
+.assistBar button:hover,.desk button:hover,.voiceStrip button:hover,.taskDue button:hover{background:#30343c}
+.assistBar button[aria-pressed=true],.desk button[aria-pressed=true],.voiceStrip button[aria-pressed=true]{border-color:#67e3c53d;background:#133833;color:#91efda}
+.assistBar button:first-child{color:#86ead1;background:#68e2c710}
+.assistBar svg,.desk svg,.voiceStrip svg,.taskDue svg{width:17px;height:17px;flex-shrink:0}
+.app main{background:radial-gradient(ellipse at 48% 32%,#1326224a,transparent 55%),#101114}
+.app .welcome p{max-width:590px;font-size:16px;margin-bottom:26px}
+.app .box{border-radius:24px;box-shadow:0 16px 48px #0002;background:linear-gradient(155deg,#202329,#191b20)}
+.app .model{color:#a1aab9;font-size:13px}
+.desk{display:flex;flex-direction:column;position:relative;flex:0 0 min(390px,38vw);min-height:0;background:#15171b;border-left:1px solid #2a2e35;z-index:5}
+.deskHead,.voiceStrip,.taskDue{display:flex;align-items:center;gap:9px}
+.deskHead{padding:15px 18px;border-bottom:1px solid var(--line);min-height:67px}
+.deskHead>svg,.meterRing svg,.deskEmpty>svg{color:var(--accent)}
+.deskHead b{flex:1;font-weight:550}
+.deskHead button,.voiceStrip button{padding:9px}
+.deskBody{display:flex;flex-direction:column;gap:13px;padding:18px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+.deskBody>*{flex-shrink:0;min-width:0;overflow-wrap:anywhere}
+.deskBody small,.liveCaption small{display:block;color:#a2abba;line-height:1.5;font-size:12px}
+.desk input:not([type=checkbox]),.desk select,.desk textarea{appearance:auto;box-sizing:border-box;width:100%;max-width:100%;font-size:14px;background:#101216;border:1px solid #343942;padding:11px;border-radius:11px;text-overflow:ellipsis}
+.desk :focus-visible,.voiceStrip :focus-visible,.assistBar :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.desk form,.chosen,.nodes,.deskEmpty{display:grid;gap:10px}
+.desk form{padding:0}
+.desk label{display:block;color:var(--sub);font-size:13px}
+.desk label input{margin:6px 6px 0 0}
+.desk textarea{min-height:86px}
+.deskEmpty{padding:38px 18px;text-align:center;justify-items:center;gap:12px;border:1px dashed #363e46;border-radius:16px;background:#191c21}
+.deskEmpty>svg{width:28px;height:28px}
+.desk p{font-size:14px;color:#a7afbb;line-height:1.6}
+.duo{display:flex;gap:6px;flex-wrap:wrap}
+.duo button{flex:auto;padding:8px}
+.desk .go,.taskDue button:first-of-type{background:var(--accent);color:#0c3027;font-weight:600}
+.desk .go:hover{background:#9df4e4}
+.desk .frame{position:relative;overflow:hidden;border-radius:10px;background:#0b0d0f;border:1px solid var(--line)}
+.frame img{display:block;width:100%;height:auto;cursor:crosshair}
+.frame i{position:absolute;box-shadow:0 0 0 2px #68e2c7,0 0 0 2000px #11141c66;border-radius:3px;pointer-events:none}
+.frame>svg{position:absolute;pointer-events:none;color:#68e2c7;fill:#122421}
+.deskStatus{white-space:pre-wrap;color:#b8dcd5;font-size:14px;max-height:245px;overflow:auto}
+.deskStatus:empty{display:none}
+.deskStatus button{float:right}
+.chosen{padding:12px;border:1px solid #68e2c731;background:#1a2424;border-radius:14px;overflow-wrap:anywhere}
+.nodes{max-height:265px;overflow:auto;gap:4px}
+.nodes button{justify-content:space-between;text-align:left;overflow-wrap:anywhere;min-width:0}
+.voiceStrip{background:linear-gradient(115deg,#172f2c,#192126);border:1px solid #39645b;border-radius:20px;padding:12px 15px;margin-bottom:12px;flex-wrap:wrap}
+.voiceStrip .hang{background:#74323e;color:white}
+.meterRing{border-radius:50%;width:38px;height:38px;display:grid;place-items:center;background:#20493f;transition:box-shadow .09s}
+.liveCaption{flex:1;min-width:82px;padding:0 5px}
+.liveCaption small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.desk .voiceStrip{gap:5px;margin:0}
+.desk .liveCaption{min-width:calc(100% - 58px)}
+.taskDue{position:fixed;right:22px;bottom:22px;background:#20242b;border:1px solid #464d56;box-shadow:0 10px 60px #0006;padding:14px 20px;border-radius:18px;z-index:20;max-width:90vw;overflow-wrap:anywhere}
+@media(max-width:1240px){.assistBar span{display:none}.assistBar button{padding:9px}.assistBar{margin:0;gap:1px}}
+@media(max-width:1100px){.desk{position:absolute;inset:0 0 0 auto;width:min(410px,100%);box-shadow:-12px 0 40px #0005;z-index:12}}
+@media(max-width:880px){.app header .model,.app header .status{display:none}.assistBar{flex:1}.app header{padding:0 8px;gap:3px}}
+@media(max-width:550px){.voiceStrip{gap:5px}.liveCaption{min-width:calc(100% - 58px)}.assistBar button{padding:7px}.app header .switch button{padding:4px 6px}}
+.app main{container-type:inline-size}
+.assistBar button,.app header .model{white-space:nowrap}
+.desk.expanded{position:absolute;inset:0 0 0 auto;width:min(100%,960px);z-index:12;box-shadow:-20px 0 80px #0006}
+.desk.expanded .frame{max-width:100%;align-self:center}
+.desk.expanded .frame img{width:auto;max-width:100%;max-height:55vh}
+@container (max-width:840px){
+  .assistBar span{display:none}
+  .assistBar button{padding:9px}
+  .assistBar{margin:0;gap:1px}
+  .app header{padding:0 12px;gap:5px}
+}
+@container (max-width:585px){
+  .app header .model,.app header .status,.app header>svg{display:none}
+  .app header{padding:0 6px;gap:2px}
+}
+@container (max-width:380px){
+  .assistBar button,.app header .icon{padding:5px;width:30px}
+}

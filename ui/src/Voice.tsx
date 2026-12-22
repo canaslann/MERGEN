@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
-import {AudioLines,Mic,Square,X,Pause,Play,LoaderCircle} from 'lucide-react'
+import {AudioLines,Mic,Check,Square,X,Pause,Play,LoaderCircle} from 'lucide-react'
 import {encode} from './Attachments'
 import {localTool,rpc} from './chat'
 import type {Language} from './languages'
@@ -23,7 +23,7 @@ async function input(id:string,capture?:string){
 }
 type VolumeRef={current:{volume:number}}
 function Meter({stream,activity}:{stream:MediaStream,activity?:VolumeRef}){
-  const el=useRef<HTMLMeterElement>(null)
+  const el=useRef<HTMLCanvasElement>(null)
   useEffect(()=>{
     const ctx=new AudioContext()
     const analyser=ctx.createAnalyser()
@@ -33,12 +33,21 @@ function Meter({stream,activity}:{stream:MediaStream,activity?:VolumeRef}){
     const timer=setInterval(()=>{
       analyser.getFloatTimeDomainData(data)
       const volume=Math.min(1,6*Math.sqrt(data.reduce((sum,x)=>sum+x*x,0)/data.length))
-      if(el.current)el.current.value=volume
+      const canvas=el.current
+      if(canvas){
+        const ctx=canvas.getContext('2d')!
+        ctx.clearRect(0,0,520,54)
+        for(let i=0;i<104;i++){
+          const h=Math.max(3,Math.min(51,Math.abs(data[i*9])*285+volume*10))
+          ctx.fillStyle=i<52?'#9989ee':'#bea8ff'
+          ctx.fillRect(i*5,27-h/2,3,h)
+        }
+      }
       if(activity)activity.current.volume=volume
     },75)
     return ()=>{clearInterval(timer);if(activity)activity.current.volume=0;void ctx.close()}
   },[stream,activity])
-  return <meter min={0} max={1} ref={el}/>
+  return <canvas className="soundTrace" width={520} height={54} ref={el}/>
 }
 export function MicSettings({lang,id,choose}:{lang:Language,id:string,choose:(id:string)=>void}){
   const t=labels[lang]
@@ -96,7 +105,7 @@ async function pcm(blob:Blob){
   return encode(new Blob([ints]))
 }
 
-export type Transcript={text:string,language:'tr'|'en',alternative?:string}
+export type Transcript={text:string,language:'tr'|'en',alternative?:string,review?:boolean}
 export function Dictation({lang,id,append,mode,change,disabled,activity,settings}:{activity:VolumeRef,lang:Language,id:string,append:(s:Transcript)=>void,settings:()=>void,
   mode:string,change:(s:string)=>void,disabled:boolean}){
   const t=labels[lang]
@@ -164,6 +173,7 @@ export function Dictation({lang,id,append,mode,change,disabled,activity,settings
   })
   async function start(){
     const token=++version.current
+    window.dispatchEvent(new Event('mergen-quiet'))
     window.speechSynthesis?.cancel()
     warn('');tick(0);change('starting')
     let stream:MediaStream|undefined
@@ -189,7 +199,10 @@ export function Dictation({lang,id,append,mode,change,disabled,activity,settings
           const data=await pcm(new Blob(chunks,{type:r.mimeType}))
           if(token!==version.current)return
           const result=await rpc<Transcript>({op:'dictate',data,capture})
-          if(token===version.current)append(result)
+          if(token===version.current){
+            append(result)
+            if(result.review)warn(lang==='tr'?'Bazı kelimeler belirsiz. Göndermeden önce metni kontrol et.':'Some words are uncertain. Check the text before sending.')
+          }
         }catch(e){if(token===version.current)warn(e==='voiceMissing'?t.missing:e==='noSpeech'?t.empty:t.decode)}
         finally{if(token===version.current)change('')}
       }
@@ -215,12 +228,12 @@ export function Dictation({lang,id,append,mode,change,disabled,activity,settings
     {mode?<div className="recording">
       <button className="icon" title={t.cancel+' (Esc)'} aria-label={t.cancel} onClick={cancel}><X/></button>
       {waiting?<span role="status"><LoaderCircle className="spin"/>{mode==='processing'?t.working:t.microphone}</span>:<>
-        <span className="voiceTime"><b>{paused?t.paused:t.listening}</b> {seconds} / 60 s</span>
+        <span className="voiceTime"><b>{paused?t.paused:t.listening}</b> {Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span>
         {media&&!paused?<Meter stream={media} activity={activity}/>:<div className="voiceSpacer"/>}
         <button className="icon" aria-label={paused?t.resume:t.pause} title={paused?t.resume:t.pause} onClick={pause}>
           {paused?<Play/>:<Pause/>}
         </button>
-        <button className="soft" aria-label={t.stop} title={t.stop+' (Ctrl+Shift+Space)'} onClick={finish}><Square/><span>{t.stop}</span></button>
+        <button className="soft" aria-label={t.stop} title={t.stop+' (Ctrl+Shift+Space)'} onClick={finish}><Check/><span>{lang==='tr'?'Metne çevir':'Transcribe'}</span></button>
       </>}
     </div>:<button className="voiceStart" title={t.dictate+' (Ctrl+Shift+Space)'} aria-keyshortcuts="Control+Shift+Space"
       aria-label={t.dictate} disabled={disabled} onClick={start}><Mic/><span>{t.dictate}</span></button>}

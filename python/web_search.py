@@ -17,13 +17,106 @@ import time
 from xml.etree import ElementTree as ET
 
 
+
+TRT = datetime.timezone(datetime.timedelta(hours=3))
+AFAD = "https://deprem.afad.gov.tr/last-earthquakes.html"
+PROVINCES = """Adana Adıyaman Afyonkarahisar Ağrı Aksaray Amasya Ankara Antalya Ardahan Artvin Aydın Balıkesir Bartın Batman Bayburt Bilecik Bingöl Bitlis Bolu Burdur Bursa Çanakkale Çankırı Çorum Denizli Diyarbakır Düzce Edirne Elazığ Erzincan Erzurum Eskişehir Gaziantep Giresun Gümüşhane Hakkari Hatay Iğdır Isparta İstanbul İzmir Kahramanmaraş Karabük Karaman Kars Kastamonu Kayseri Kırıkkale Kırklareli Kırşehir Kilis Kocaeli Konya Kütahya Malatya Manisa Mardin Mersin Muğla Muş Nevşehir Niğde Ordu Osmaniye Rize Sakarya Samsun Siirt Sinop Sivas Şanlıurfa Şırnak Tekirdağ Tokat Trabzon Tunceli Uşak Van Yalova Yozgat Zonguldak""".split()
+
+
+def web_fold(value):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", value.lower().replace("ı", "i")) if not unicodedata.combining(c))
+
+
+def web_now():
+    return datetime.datetime.now(TRT)
+
+
+def web_day(query):
+    q = web_fold(query)
+    now = web_now().date()
+    if re.search(r"\b(dun|yesterday)\b", q):
+        return now - datetime.timedelta(days=1)
+    if re.search(r"\b(bugun\w*|bu gun|today|bu sabah|bu aksam|az once|simdi|su an|just now|right now|son dakika)\b", q):
+        return now
+
+
+def web_news_date(date, query):
+    try:
+        day = datetime.date.fromisoformat(date)
+    except (ValueError, TypeError):
+        return False
+    target = web_day(query)
+    return day == target if target else 0 <= (web_now().date()-day).days <= 7
+
+
+def web_quake(query, lang):
+    q = web_fold(query)
+    tr = lang == "tr"
+    if not re.search(r"\b(deprem\w*|sarsinti\w*|earthquakes?|afad)\b", q):
+        return
+    if re.search(r"\b(19\d\d|20\d\d|nedir|nasil|neden|what is|why|tarihi|gecmis|gecen|hafta|last week|risk\w*|hazirlik|onlem\w*|korun\w*|tahmin\w*)\b", q):
+        return
+    if not (web_day(q) or re.search(r"\b(oldu\w*|olmus\w*|son|latest|recent|var|kac|just|now|afad|last)\b", q)):
+        return
+    target = web_day(q) or web_now().date()
+    places = [p for p in PROVINCES if re.search(r"\b"+web_fold(p)+r"(?:da|de|ta|te|daki|deki|dan|den|in|un)?\b",q)]
+    prefix = target.strftime("%d.%m.%Y")
+    if len(places)==1:
+        prefix += " · "+places[0]
+    result = dict(query=query,day=web_now().date().isoformat(),fresh=True,lang=lang,items=[],official="AFAD")
+    if len(places)!=1 and not (not places and re.search(r"\b(turkiye\w*|turkey|countrywide)\b",q)):
+        result["direct"] = ("Hangi il için deprem kayıtlarını kontrol edeyim?" if tr else "Which province in Türkiye should I check?")
+        return result
+    try:
+        raw = web_read(AFAD)
+        events = []
+        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr\s*>",raw,re.I|re.S):
+            cells = [web_clean(s) for s in re.findall(r"<td\b[^>]*>(.*?)</td\s*>",row,re.I|re.S)]
+            if len(cells)<7:
+                continue
+            stamp,_,_,depth,kind,mag,location = cells[:7]
+            if not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d",stamp):
+                continue
+            if not re.fullmatch(r"M[A-Za-z]{1,3}",kind) or not all(re.fullmatch(r"\d{1,3}(?:[.,]\d+)?",v) for v in (depth,mag)):
+                continue
+            if not location or len(location)>130:
+                continue
+            when = datetime.datetime.fromisoformat(stamp).replace(tzinfo=TRT)
+            if when>web_now():
+                continue
+            events.append((when,location,kind,mag,depth))
+        if not events:
+            raise ValueError("No usable rows")
+    except Exception:
+        result["direct"] = prefix + (" için güncel AFAD kaydına erişemedim. Deprem olup olmadığını doğrulayamıyorum." if tr else " — AFAD is unavailable. I cannot verify whether an earthquake occurred.")
+        return result
+    events.sort(reverse=True)
+    matches = [e for e in events if e[0].date()==target and (not places or re.search(r"\b"+web_fold(places[0])+r"\b",web_fold(e[1])))]
+    coverage = events[-1][0].strftime("%d.%m %H:%M")+" – "+events[0][0].strftime("%d.%m %H:%M")+" TS"
+    if not matches:
+        answer = ("Bu tarih ve yer için AFAD’ın son 100 kaydında eşleşme bulamadım. Liste tüm günü kapsamayabilir." if tr else "No match in AFAD’s last 100 events. This list may not cover the full day.")
+    else:
+        answer = ("AFAD’ın son 100 kaydında eşleşen deprem sayısı " if tr else "Matching earthquakes in AFAD’s last 100 events — ")+str(len(matches))+"."
+        largest = max(matches,key=lambda e:float(e[3].replace(",",".")))
+        if len(matches)>3:
+            answer += (" En büyük eşleşme ve son kayıtlar" if tr else " Largest match and recent events")
+        display = ([largest]+[e for e in matches if e!=largest][:2]) if len(matches)>3 else matches
+        for when,location,kind,mag,depth in display:
+            answer += "\n\n"+when.strftime("%H:%M:%S")+" TS · "+location+" · "+kind+" "+mag+" · "+depth+(" km derinlik" if tr else " km deep")
+    result["direct"] = prefix+"\n\n"+answer+" [1]"
+    if re.search(r"\b(hasar\w*|yik\w*|olu\w*|yarali\w*|bir sey|bisey|birsey|damage|casualties)\b",q):
+        result["direct"] += "\n\n"+("Bu kayıtlar can kaybı veya hasar durumunu göstermiyor." if tr else "These records do not establish casualties or damage.")
+    result["items"] = [dict(host="deprem.afad.gov.tr",title="AFAD · Son 100 deprem",url=AFAD,page=True,date=events[0][0].date().isoformat(),text=coverage+"\n"+answer)]
+    return result
+
 def web_clean(value):
     plain = html.unescape(re.sub(r"<[^>]{0,500}>", " ", value or ""))
     return " ".join(plain.replace("<|", "< |").split())
 
 
 def web_read(endpoint, **params):
-    url = endpoint + "?" + urlparse.urlencode(params)
+    url = endpoint + ("?" + urlparse.urlencode(params) if params else "")
     request = urlrequest.Request(url, headers={"User-Agent":"MERGEN/1.0 (desktop research assistant)"})
     with urlrequest.urlopen(request, timeout=6) as response:
         if response.status != 200:
@@ -71,15 +164,12 @@ def web_feed(q,lang,news, bing_news=False):
             if bing_news:
                 link = urlparse.parse_qs(urlparse.urlsplit(link).query).get("url", [link])[0]
             try:
-                published = parsedate_to_datetime(item.findtext("pubDate") or "").astimezone()
+                published = parsedate_to_datetime(item.findtext("pubDate") or "").astimezone(TRT)
             except (ValueError, TypeError, OverflowError):
                 continue
-            age = (datetime.date.today() - published.date()).days
-            if age < 0 or age > 7 or (re.search("today|bugün", q, re.I) and age != 0):
-                continue
-            if re.search("yesterday|dün", q, re.I) and age != 1:
-                continue
             date = published.date().isoformat()
+            if not web_news_date(date,q):
+                continue
         yield item.findtext("title"), link, item.findtext("description"), date
 
 
@@ -276,11 +366,17 @@ def web_passage(row, query):
 
 def web_search(query, report=None):
     lang="tr" if re.search(r"[çğıöşüİ]|\b(nedir|kimdir|kim|ne|nerede|nelerdir|hangi|kadar|haber|son|ve|için|ara|nerede|bilgi|ver)\b",query,re.I) else "en"
+    if re.search(r"\b(bugun\w*|dun|son|guncel|arastir\w*|deprem\w*|olmus|oldu|sarsinti\w*)\b",web_fold(query)):
+        lang="tr"
+    official=web_quake(query,lang)
+    if official is not None:
+        return official
     q=re.sub(r"(?i)\b(webde ara|internette ara|search the web for|web search|tell me about|what is|what are|who is|nedir|kimdir)\b"," ",query)
+    q=re.sub(r"\b(araştır(?:ır mısın)?|arastir(?:ir misin)?|kontrol et|bir şey olmuş mu|olmuş mu|webde|internette)\b"," ",q,flags=re.I)
     q=" ".join(q.strip(" ?.").split())
     if not q:
         return {"items":[]}
-    news=bool(re.search(r"\b(today|news|latest|current|yesterday|recent|bugün|güncel|haber\w*|son dakika|dün)\b",q,re.I))
+    news=bool(web_day(query) or re.search(r"\b(news|latest|current|recent|guncel|haber\w*|son dakika|olmus|oldu|live|canli|now)\b",web_fold(query)))
     jobs=[(web_duck,q,lang),(web_feed,q,lang,news)]
     if news:
         jobs.append((web_feed, q, lang, True, True))
@@ -304,6 +400,9 @@ def web_search(query, report=None):
     selected = []
     available = [p for p in pages if p] + candidates
     if news:
+        # Do not put an old article back into the pool as a newer RSS snippet.
+        stale = {page["title"] for page in pages if page and page.get("date") and not web_news_date(page["date"],query)}
+        available = [r for r in available if r["title"] not in stale and web_news_date(r["date"],query)]
         available.sort(key=lambda r: (bool(r["date"]), r["date"], bool(r.get("page"))), reverse=True)
     for row in available:
         if any(r["title"] == row["title"] or r["url"] == row["url"] or
@@ -316,4 +415,4 @@ def web_search(query, report=None):
     headlines = bool(re.search(r"\b(news|headlines|haber\w*|son dakika)\b", query, re.I))
     if headlines and any(r["date"] for r in selected):
         selected = [r for r in selected if r["date"]]
-    return {"headlines": headlines, "lang": lang, "items": selected, "query": q, "day": datetime.date.today().isoformat(), "fresh": news or bool(re.search(r"price|fiyat|kur[u]?\b|weather|hava durumu|live|canlı|now|şu an|saat|son |version|sürüm", q, re.I))}
+    return {"dated": news,"headlines": headlines or news, "lang": lang, "items": selected, "query": q, "day": web_now().date().isoformat(), "fresh": news or bool(re.search(r"price|fiyat|kur[u]?\b|weather|hava durumu|live|canlı|now|şu an|saat|son |version|sürüm", q, re.I))}

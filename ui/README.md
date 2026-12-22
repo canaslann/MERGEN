@@ -74,10 +74,8 @@ in a read-only archive with an option to delete individual chats.
   yere eklenir. Göndermeden önce düzenleyebilir, son dikteyi geri alabilir
   veya algılama belirsizse diğer sonucu deneyebilirsin.
 - **Model yöneticisi** kayıtlı modelleri ve bellek durumunu gösterir.
-  Model seçimi komut satırı varsayılanını değiştirir. Otomatik modda sohbet için qwen-fast veya qwen-chat kullanılır. Resimler qwen-vision ile incelenir.
-  Model yüklenirken NVIDIA ekran kartında 2.900 MiB'den az boş bellek varsa
-  MERGEN işlemciyi kullanır. Boş bellek arttığında modeli bellekten çıkarıp
-  yeniden yükleyerek ekran kartına dönebilirsin.
+  Açılışta qwen-fast arka planda hazırlanır. MERGEN metinlerde qwen-fast veya qwen-chat, görsellerde qwen-vision kullanır.
+  Yükleme sırasında 2.900 MiB boş ekran kartı belleği yoksa sohbet için işlemci kullanılır.
 - **Ayarlar → Hızlı erişim** açıksa pencereyi küçültmek uygulamayı tepsiye
   gönderir. Ctrl+Alt+M ile küçük pencereyi açabilirsin. Üst çubuktaki pencere
   simgesi normal boyuta döner. Kapatma düğmesi uygulamadan çıkar.
@@ -146,12 +144,12 @@ Pause and resume from the composer. Detection compares Turkish and English
 independently of the menus. Check the draft before sending. Undo restores
 the previous draft, and Alternative switches between readings if the language
 is uncertain and a second transcript is available.
-Model selection affects the CLI default. The desktop header selects Auto, Fast (qwen-fast) or Thinking (qwen-chat).
+The desktop prepares qwen-fast on startup and automatically selects qwen-fast or qwen-chat per task.
 Image attachments use qwen-vision. Model switches can take several seconds.
 Project notes are bounded to about 316 UTF-8 bytes combined and may be shortened
 when the context is full. They only apply to regular text chats.
 When the NVIDIA memory check reports less than 2,900 MiB free at model load,
-chat uses the CPU. Unload and reload the model to check again.
+chat uses the CPU.
 Quick access in Settings enables minimize-to-tray and Ctrl+Alt+M while running.
 Read-aloud appears when WebView2 offers a matching local voice.
 
@@ -224,3 +222,13 @@ public search and saved-source check. Python search tests use mocked responses.
 The current typed message is parsed in src/intent.ts. Windows actions are executed serially in src/chat.ts. The desktop worker checks each operation and rechecks the permitted root. DesktopApps.cs resolves application names on the host. Recycle.cs is compiled beside the worker by windows/build.py and bundled with the release.
 
 Run node --experimental-strip-types test-intent.mjs and node test-desktop.mjs from ui. The latter uses an isolated desktop directory and a simulated app host. From the repository root run python -X utf8 python/check_permissions.py after building the worker. Add --recycle after packaging to exercise the Windows Recycle Bin with a disposable file. CheckApps.cs and DesktopApps.cs compile together as a separate Windows test executable with Microsoft.CSharp.dll. Use an empty output directory for the transparent window fixture.
+
+### Desktop assistant checks
+
+Build the Rust desktop worker and UI, then run `python ui/windows/build.py` from the root to compile and bundle the helper. The helper must be beside the worker. The app expects the project's local models and Hermes installation. Run each model test separately.
+
+- `python python/check_assistant.py` checks a disposable WinForms target, expired screen content, confirmation, rejection, pause, and generated Turkish and English audio.
+- In `ui`, `node test-assistant.mjs` drives the desktop protocol with Chrome, a temporary profile, a simulated microphone and app launcher, a real Windows helper, Whisper and local speech synthesis. Add `--model` to exercise Hermes control choice, visual inference and chat. The app launcher stays simulated.
+- `node test-desktop.mjs --hermes` checks the rest of the desktop UI and local task planning. Run `MERGEN.exe --smoke-test` from the root for the packaged WebView2 check.
+
+Window operations rely on Windows UI Automation and PrintWindow. Protected or minimized windows, elevated processes, and applications with custom rendering can provide incomplete controls or images. A successful invoke does not establish the semantic outcome of a click. The assistant refreshes the window and flags uncertain outcomes for review.

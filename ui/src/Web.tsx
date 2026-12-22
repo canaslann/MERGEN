@@ -9,14 +9,15 @@ export function WebSources({web,tr,ms}:{web:WebResult,tr:boolean,ms?:number}){
       if(!opened)throw 'permission'
     }catch{window.alert(tr?'Kaynak açılamadı. Web iznini kontrol et.':'Could not open source. Check web permission.')}
   }
-  if(!web.items.length)return null
+  if(!web.items.length&&!web.official)return null
+  if(web.official==='AFAD'&&!web.items.length)return <button className="sourceLink" onClick={()=>void openSource('https://deprem.afad.gov.tr/last-earthquakes.html')}><ExternalLink/>AFAD · {tr?'Son depremleri aç':'Open recent earthquakes'}</button>
   return <section className="webSources">
     <div><Globe2/>{tr?'Web kaynakları':'Web sources'} · {web.day}
       {web.cached?<small>{tr?'Önbellekten':'Cached'}</small>:ms!==undefined&&<small>{(ms/1000).toFixed(1)} s</small>}
     </div>
     {web.items.map((item,i)=><details key={i}>
       <summary>[{i+1}] {item.title}
-        <span>{item.host} · {item.page?(tr?'Sayfadan':'Page text'):(tr?'Arama özeti':'Search snippet')}</span>
+        <span>{item.host} · {item.date&&item.date+' · '}{item.page?(tr?'Sayfadan':'Page text'):(tr?'Arama özeti':'Search snippet')}</span>
       </summary>
       <p>{item.text}</p>
       {item.date&&<small>{item.date}</small>}

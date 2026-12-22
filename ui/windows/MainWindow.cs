@@ -13,7 +13,7 @@ sealed class MainWindow : Form
 {
     const string Page = "https://mergen.local/index.html";
     readonly WebView2 view = new WebView2();
-    readonly Timer idle = new Timer { Interval = 180000 };
+    readonly Timer idle = new Timer { Interval = 900000 };
     Process worker;
     StringBuilder incoming;
     bool busy;
@@ -91,6 +91,11 @@ sealed class MainWindow : Form
             RestoreWindow();
             CompactMode(true);
         }
+        if (message.Msg == 0x0312 && message.WParam.ToInt32() == 2 && view.CoreWebView2!=null)
+        {
+            StopWorker();
+            view.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('mergen-emergency'))");
+        }
         base.WndProc(ref message);
     }
 
@@ -133,13 +138,14 @@ sealed class MainWindow : Form
         view.AllowExternalDrop = true;
         Controls.Add(view);
         idle.Tick += delegate { StopWorker(); };
-        FormClosing += delegate { QuickAccess(false); tray.Dispose(); StopWorker(); idle.Dispose(); };
+        FormClosing += delegate { UnregisterHotKey(Handle,2); QuickAccess(false); tray.Dispose(); StopWorker(); idle.Dispose(); };
         if (Program.Testing) { Opacity = 0; ShowInTaskbar = false; }
     }
 
     protected override async void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        RegisterHotKey(Handle,2,0x4006,(uint)Keys.X);
         try
         {
             CoreWebView2Environment.SetLoaderDllFolderPath(Program.Bundle);
@@ -193,6 +199,7 @@ sealed class MainWindow : Form
         info.EnvironmentVariables["MERGEN_DESKTOP"] = Program.Testing
             ? TestDesktop
             : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        info.EnvironmentVariables["MERGEN_PRELOAD"] = "1";
         info.EnvironmentVariables["MERGEN_GPU_BACKEND"] = "vulkan";
         info.EnvironmentVariables["OLLAMA_VULKAN"] = "true";
         info.EnvironmentVariables["CUDA_VISIBLE_DEVICES"] = "-1";
@@ -360,6 +367,10 @@ sealed class MainWindow : Form
             await Task.Delay(250);
             var greeting = await core.ExecuteScriptAsync("document.querySelector('h1').innerText");
             if (!greeting.Contains("Merhaba")) throw new Exception("TR: " + greeting);
+            if (!File.Exists(Path.Combine(Program.Bundle,"mergen_assistant.exe")))
+                throw new Exception("Assistant helper was not unpacked");
+            var assistantReady=await core.ExecuteScriptAsync("document.querySelectorAll('header .assistBar button,.speakNow').length");
+            if (assistantReady!="3") throw new Exception("Assistant controls unavailable");
             await core.ExecuteScriptAsync(@"(()=>{
                 const box=document.querySelector('textarea');
                 Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,'masaüstüne boş dosya aç');

@@ -42,14 +42,32 @@ Kurulum hazırsa proje klasöründeki **`MERGEN.exe`** dosyasına çift tıkla. 
 
 ## Sohbet denetimleri
 
-- **Otomatik** mod karmaşık soruları Türkçe ve İngilizce ifadelerden belirler. **Hızlı** veya **Düşünme** modunu kendin de seçebilirsin. Resimli sorular **Görsel** modunu kullanır. Aynı anda tek sohbet modeli yüklenir.
+- **Otomatik model seçimi** açılışta qwen-fast modelini arka planda hazırlar. Belirsiz metin görevlerinin zorluğunu yerel model değerlendirir. Karmaşık sorularda kuruluysa qwen-chat, görsellerde qwen-vision kullanılır. Aynı anda bir model bellekte tutulur.
+- **Hermes Agent** için proje kökünde bir kez `python scripts/setup_hermes.py` çalıştır. “Bilgisayar adımı ve kullanıcı adımı birlikte göster” gibi görevlerde MERGEN kendiliğinden bir plan sunar. Planı inceleyip iptal edebilir veya uygulayabilirsin. Araç izinleri ayrıca kontrol edilir.
 - Kayıtlı bir yanıtın altındaki **Düzenle ve dallandır**, **Yeniden yanıtla** ve **Buradan dallandır** seçenekleri özgün sohbeti korur. Önce taslağını gönder veya temizle.
 - **Kişisel hafıza** bölümünde tercihleri, ilişkileri ve hedefleri yönetebilirsin. **Projeler** bölümündeki kısa notlar o projedeki normal metin sohbetlerine eklenir. Gizli sohbetlerde kişisel hafıza ve proje notları kullanılmaz.
 - **Kaynaklar** içinde alıntılarda arama yapabilirsin. Dikte, Whisper Small kuruluysa onu, yoksa Base modelini kullanır.
 
+## Sohbet ve doğrulama
+
+Sol menüde sohbetin yanındaki üç noktadan sabitleme ve yeniden adlandırma seçeneklerine ulaşabilirsin. Araçlar menüsünde belgeler, dosya yöneticisi, hafıza, model bilgileri ve istem kitaplığı var. Projeler içinden sohbet başlattığında kaydedilen sohbet projeye bağlanır.
+
+Mesaj kutusundaki mikrofon dikteyi, yanındaki ses dalgası karşılıklı konuşmayı açar. Sesli görüşmede **Her mesajı göndermeden önce göster** seçeneğiyle metni düzenleyebilir veya silebilirsin. Düşük güvenli sonuçlar ayrıca inceleme bekler. Sesli okuma ve sesli sohbet aynı Windows sesini kullanır.
+
+Güncel deprem sorgusunda il adını yaz. MERGEN, AFAD’ın son 100 kaydını Türkiye saatine göre kontrol eder. Eşleşme olmaması tüm güne dair sonuç vermez. Bağlantı kesilirse [AFAD son depremler](https://deprem.afad.gov.tr/last-earthquakes.html) bağlantısını doğrudan açabilirsin.
+
+## Ekran, ses ve görevler
+
+- **Ekran** bölümünden açık bir pencere seç. **Bana göster** uygun öğeyi işaretler. **Görsele sor** o anki görüntüyü yerel görsel modele gönderir. **Canlı izle** açıkken MERGEN yaklaşık üç saniye arayla yeni görüntü ister. Öğeyi seçince izleme durur. Hassas içeriği önce gizle. Ekran görüntüsünde görünen bilgiler otomatik sansürlenmez.
+- **Uygula** ile örneğin `Arama alanına "Ankara" yaz ve Ara düğmesine tıkla` diyebilirsin. Penceredeki adları kullan. En fazla altı adım çalışır. Her işlem için hedefi ve yazılacak metni inceleyip onayla. Bir alanı değiştirmek içeriğini değiştirir. Bir öğe erişilebilir değilse genişletilmiş önizlemede Shift ile tıklayarak bir nokta seçebilirsin. Pencere değişince tekrar seçmen gerekebilir.
+- **Sesli sohbet** mikrofonu açar. Cümle sonunda kısa bir süre durakla. Sesli yanıtı konuşarak veya kesme düğmesiyle durdurabilirsin. **Ekran** panelindeki ses düğmesi aynı konuşma akışını seçilen pencereye bağlar. Mikrofon, Windows sesleri ve yerel Whisper ağırlıkları gerekir. Kulaklık hoparlör yankısını azaltır.
+- **Görevler** bölümünde bir istek yaz veya uygun bir Windows işleminden sonra **Başarılı adımları kullan** seçeneğini kullan. Örneğin görevi **Ders** adıyla kaydet ve `Ders görevini çalıştır` yaz veya söyle. Adla çağrılan planı inceleyip onayla. Kayıtlar WebView2 profilinde açık metin olarak tutulur. Parola kaydetme. Gizli sohbette görevler kullanılamaz.
+- Tek seferlik veya günlük zamanlama MERGEN açıkken çalışır. Otomatik başlatmayı yalnızca uygulama açan kayıtlı adımlar için ayrıca seçebilirsin. İki dakika ve üzeri gecikmede yalnızca hatırlatma gösterilir. Diğer görevler başlatmanı bekler.
+- **Ctrl + Shift + X** araçları durdurur. Yeniden açmak için Ayarlar → Araçlar ve Yetkiler bölümünü kullan. Tamamlanmış işlemler kendiliğinden geri alınmaz.
+
 ## Araç izinleri
 
-**Ayarlar → Araçlar ve Yetkiler** bölümünde web, dosyalar, mikrofon ve pano için bir izin seç. “Her seferinde sor” seçeneği yalnızca ekrandaki isteğe izin verir. Onay iki dakika içinde verilmezse istek iptal edilir. Dizinden kaldırma daima onay ister ve kaynak dosyayı silmez.
+**Ayarlar → Araçlar ve Yetkiler** bölümünde web, dosyalar, mikrofon, pano, uygulamalar, terminal, Hermes ve ekran için bir izin seç. “Her seferinde sor” seçeneği yalnızca ekrandaki isteğe izin verir. Onay iki dakika içinde verilmezse istek iptal edilir. Dizinden kaldırma daima onay ister ve kaynak dosyayı silmez.
 
 - **Klasör seç** yeni belgeleri, ekleri ve yeniden dizinlemeyi o klasör ve alt klasörleriyle sınırlar. Ekleri **Dosya ekle** ile seç. Daha önce kaydedilmiş kopyalar ve model dosyaları bu sınırın dışındadır.
 - **Ctrl+Shift+X** veya üst çubuktaki kalkan etkin yanıtı, yardımcı işlemleri ve kaydı durdurur. Durdurma uygulama yeniden açıldığında da geçerlidir. Ayarlardan **Araçları etkinleştir** ile devam et. İzinleri sıfırlamak klasör sınırını kaldırır ve durdurmayı korur.
