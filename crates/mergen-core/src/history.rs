@@ -73,13 +73,17 @@ fn retire(db: &Connection, id: i64, old: &str) -> Result<()> {
     };
     let mut query = db.prepare(
         "SELECT id,prompt,answer FROM turns WHERE NOT EXISTS
-        (SELECT 1 FROM recall_hidden WHERE turn_id=turns.id)",
+        (SELECT 1 FROM recall_hidden WHERE turn_id=turns.id)
+        OR EXISTS (SELECT 1 FROM context_turns WHERE turn_id=turns.id)",
     )?;
     let mut rows = query.query([])?;
     let mut hide = db.prepare("INSERT OR IGNORE INTO recall_hidden VALUES(?)")?;
+    let mut forget = db.prepare("DELETE FROM context_turns WHERE turn_id=?")?;
     while let Some(row) = rows.next()? {
         if mentions(&row.get::<_, String>(1)?) || mentions(&row.get::<_, String>(2)?) {
-            hide.execute([row.get::<_, i64>(0)?])?;
+            let id: i64 = row.get(0)?;
+            hide.execute([id])?;
+            forget.execute([id])?;
         }
     }
     db.execute("DELETE FROM memory_evidence WHERE memory_id=?", [id])?;
@@ -166,6 +170,11 @@ impl History {
                 PRIMARY KEY(turn_id,role,part)
              ) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS recall_hidden (
+                turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE
+             );
+             -- Web, file and Windows turns stay out of cross-chat recall
+             -- but remain part of their own conversation.
+             CREATE TABLE IF NOT EXISTS context_turns (
                 turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE
              );
              CREATE TABLE IF NOT EXISTS chat_files (
@@ -568,6 +577,7 @@ impl History {
             // Attachment answers must never become cross-chat recall material.
             if document {
                 tx.execute("INSERT INTO recall_hidden VALUES(?)", [turn_id])?;
+                tx.execute("INSERT INTO context_turns VALUES(?)", [turn_id])?;
             }
             tx.execute(
                 "INSERT INTO chat_sources VALUES(?,?)",
@@ -618,6 +628,10 @@ impl History {
                 params![new, old],
             )?;
             tx.execute(
+                "INSERT INTO context_turns SELECT ? FROM context_turns WHERE turn_id=?",
+                params![new, old],
+            )?;
+            tx.execute(
                 "INSERT INTO chat_sources SELECT ?,details FROM chat_sources WHERE turn_id=?",
                 params![new, old],
             )?;
@@ -648,8 +662,10 @@ impl History {
         }
         // Even the shortest 64 exchanges exceed the engine's history budget.
         let mut stmt = self.db.prepare(
-            "SELECT prompt,answer,tokens FROM turns WHERE chat_id=? AND NOT EXISTS
-            (SELECT 1 FROM recall_hidden WHERE turn_id=turns.id) ORDER BY id DESC LIMIT 64",
+            "SELECT prompt,answer,tokens FROM turns WHERE chat_id=? AND (NOT EXISTS
+            (SELECT 1 FROM recall_hidden WHERE turn_id=turns.id)
+            OR EXISTS (SELECT 1 FROM context_turns WHERE turn_id=turns.id))
+            ORDER BY id DESC LIMIT 64",
         )?;
         let mut turns = stmt
             .query_map([id], |r| {
@@ -737,7 +753,33 @@ mod tests {
         db.delete(id).unwrap();
         assert_eq!(db.chat_file(branch, "one").unwrap(), "A");
         assert!(db.chat_file(branch, "two").is_err());
-        assert_eq!(db.select(branch).unwrap().unwrap(), vec![pair("start")]);
+        assert_eq!(
+            db.select(branch).unwrap().unwrap(),
+            vec![pair("start"), pair("a")]
+        );
+    }
+
+    #[test]
+    fn web_turns_stay_in_their_chat_until_memory_changes() {
+        let mut db = History::open(Path::new(":memory:")).unwrap();
+        db.remember("Projem", "Atlas").unwrap();
+        let id = db
+            .append_document(&pair("Fotosentez nedir?"), "{}", &[])
+            .unwrap();
+        db.append_document(&pair("Atlas nedir?"), "{}", &[])
+            .unwrap();
+        assert_eq!(db.select(id).unwrap().unwrap().len(), 2);
+        let hidden: i64 = db
+            .db
+            .query_row("SELECT count(*) FROM recall_hidden", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(hidden, 2);
+        // A corrected value must also leave the visible conversation context.
+        db.remember("Projem", "Orion").unwrap();
+        assert_eq!(
+            db.select(id).unwrap().unwrap(),
+            vec![pair("Fotosentez nedir?")]
+        );
     }
 
     #[test]

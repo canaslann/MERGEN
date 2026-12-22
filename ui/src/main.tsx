@@ -589,6 +589,7 @@ function App() {
                   <small>{progress.total&&progress.phase==='scan'?(progress.done+' / '+progress.total+(tr?' parça · ':' parts · ')):''}{tr?'İptal için Esc':'Esc to cancel'}</small>
                 </div>}
                 <div className="answer">{answer?meta?.windows?<div className="winResult">{answer}</div>:<Answer web={meta?.web} copy={t.copy} text={answer.replace(/\n\[Yanıt uzunluk sınırına ulaştı\.\]$/, '\n['+t.limit+']')}/>:progress?null:<small>{device==='Hermes'?(tr?'Görev planı hazırlanıyor…':'Planning task…'):device?(tr?'Model yükleniyor… ':'Loading model… ')+device:t.loading}</small>}</div>
+                {meta?.webMissed&&<small className="webMissed" role="note">{tr?'Web’de yeterli kaynak bulunamadı. Bu yanıt yerel modelden, doğrulanmadı.':'No sufficient web source. This is an unverified local answer.'}</small>}
                 {meta?.web&&<WebSources web={meta.web} tr={tr} ms={meta.searchMs}/>}
                 {meta?.comparison&&meta.files?<ComparisonTable data={meta.comparison} files={meta.files} language={language} cached={meta.cached}/>:
                   meta?.sources&&<Sources question={question} sources={meta.sources} language={language} cached={meta.cached}/>}

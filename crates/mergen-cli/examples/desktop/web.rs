@@ -35,118 +35,175 @@ pub(super) fn enabled(req: &Value, prompt: &str) -> bool {
     }
     match req["web"].as_str() {
         Some("always") => true,
-        Some("auto") => {
-            let words: Vec<_> = q.split(|c: char| !c.is_alphanumeric()).collect();
-            let personal = [
-                "my", "mine", "benim", "hatırla", "remember", "adım", "projem", "dosyam", "sohbet",
-                "hafıza", "we", "our", "bizim",
-            ];
-            if words.iter().any(|w| personal.contains(w)) {
-                return false;
-            }
-            let cues = [
-                "nedir",
-                "kimdir",
-                "nerededir",
-                "nerede",
-                "hangi",
-                "nasıl",
-                "kim",
-                "nelerdir",
-                "sürümü",
-                "hakkında",
-                "kaç",
-                "neden",
-                "tarihi",
-                "haber",
-                "haberleri",
-                "fiyatı",
-                "güncel",
-                "bugün",
-                "bugun",
-                "dun",
-                "sonuc",
-                "arastir",
-                "araştırır",
-                "arastirir",
-                "guncel",
-                "simdi",
-                "şimdi",
-                "deprem",
-                "depremi",
-                "depremler",
-                "sarsıntı",
-                "earthquake",
-                "earthquakes",
-                "afad",
-                "olmuş",
-                "olmus",
-                "araştırabilir",
-                "arastirabilir",
-                "canlı",
-                "headlines",
-                "now",
-                "live",
-                "son",
-                "dün",
-                "ara",
-                "araştır",
-                "kaynak",
-                "internet",
-                "web",
-                "latest",
-                "current",
-                "news",
-                "price",
-                "weather",
-                "headlines",
-                "forecast",
-                "hava",
-                "döviz",
-                "kuru",
-                "sonuçları",
-                "compare",
-                "karşılaştır",
-                "açıkla",
-                "explain",
-                "today",
-                "yesterday",
-                "search",
-                "sources",
-                "research",
-                "when",
-                "where",
-                "why",
-            ];
-            q.contains("ne zaman")
-                || q.contains("az önce")
-                || q.contains("az once")
-                || words.iter().any(|w| {
-                    w.starts_with("bugün") || w.starts_with("bugun") || w.starts_with("deprem")
-                })
-                || words.iter().any(|w| cues.contains(w))
-                || [
-                    "what is ",
-                    "what are ",
-                    "who is ",
-                    "who was ",
-                    "how does ",
-                    "how many ",
-                    "how much ",
-                    "how to ",
-                    "how do ",
-                    "what was ",
-                    "tell me about ",
-                ]
-                .iter()
-                .any(|w| q.starts_with(w))
-        }
+        Some("auto") => needs_web(prompt),
         _ => false,
     }
 }
 
+fn plain(text: &str) -> String {
+    text.replace('İ', "i")
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            'ı' | 'î' => Some('i'),
+            'ş' => Some('s'),
+            'ğ' => Some('g'),
+            'ü' | 'û' => Some('u'),
+            'ö' => Some('o'),
+            'ç' => Some('c'),
+            'â' => Some('a'),
+            '\u{307}' => None,
+            other => Some(other),
+        })
+        .collect()
+}
+
+fn list(text: &str) -> Vec<&str> {
+    text.split_whitespace().collect()
+}
+
+/// Time-sensitive facts. A local answer would be a guess, so a failed
+/// search must say so instead of falling back to the model.
+pub(super) fn fresh(prompt: &str) -> bool {
+    let q = plain(prompt);
+    let words: Vec<_> = q
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let any = |set: &str| words.iter().any(|w| list(set).contains(w));
+    let stem = |set: &str| {
+        words
+            .iter()
+            .any(|w| list(set).iter().any(|s| w.starts_with(s)))
+    };
+    let phrase = |set: &[&str]| set.iter().any(|p| q.contains(p));
+    let time =
+        stem("bugun") || any("dun simdi today yesterday now tonight") || phrase(&["az once"]);
+    stem("haber guncel gundem doviz deprem sarsinti surumu surum earthquake headline")
+        || any("fiyat fiyati fiyatlari afad news latest current price prices weather forecast score euro dolar sterlin")
+        || phrase(&["son dakika", "hava durumu", "puan durumu", "kim kazandi", "who won"])
+        || any("hava") && (time || any("nasil yagmur yagmurlu derece yarin"))
+        || time
+            && (any("oldu olmus happened happening mac maci skor sonuc sonucu sonuclari")
+                || phrase(&["neler oluyor"]))
+}
+
+/// Decide locally and without the model. Follow-ups, personal questions and
+/// text work need the conversation, which a search never sees.
+fn needs_web(prompt: &str) -> bool {
+    let q = plain(prompt);
+    let words: Vec<_> = q
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let any = |set: &str| words.iter().any(|w| list(set).contains(w));
+    let stem = |set: &str| {
+        words
+            .iter()
+            .any(|w| list(set).iter().any(|s| w.starts_with(s)))
+    };
+    let phrase = |set: &[&str]| set.iter().any(|p| q.contains(p));
+
+    let asks = words.iter().any(|w| {
+        w.starts_with("arastir")
+            && !["arastirma", "arastirmam", "arastirmasi", "arastirmaci"].contains(w)
+    }) || any("internette internetten webde webden webten")
+        || phrase(&[
+            "web'de",
+            "web’de",
+            "web'den",
+            "web’den",
+            "web'ten",
+            "web’ten",
+            "kaynak goster",
+            "kaynak bul",
+            "search the web",
+            "search online",
+            "search for",
+            "look up",
+        ]);
+    let filler = "arastir arastirir arastirabilir arastirmani istiyorum misin musun webde web de den \
+        internette internetten bunu sunu onu bu konuyu bana benim icin lutfen bir bi peki kaynak goster \
+        bul search the online for look up it that this please";
+    if asks && words.iter().any(|w| !list(filler).contains(w)) {
+        return true;
+    }
+
+    let refers = any(
+        "bunu bunun buna bundan bunlar bunlari onu onun ona ondan onlar onlari sunu sunun peki \
+         yukaridaki onceki cevabini cevabin yanitini yanitin it that those them again above previous",
+    );
+    // "Neden?" and "Nasıl yani" are only meaningful after another message.
+    let bare = words.iter().all(|w| {
+        list("neden nicin niye nasil yani ne kim kac hangi hangisi nerede why how so what when where who which and ve e")
+            .contains(w)
+    });
+    if refers || bare {
+        return false;
+    }
+
+    // First-person verbs and possessives describe the user, not the world.
+    let own = any(
+        "my mine our benim bizim adim projem projemin dosyam odevim ailem annem babam kardesim sevgilim esim",
+    ) || stem("arkadasim kendim")
+        || words.iter().any(|w| {
+            w.len() > 6
+                && !["yardim"].contains(w)
+                && [
+                    "yorum", "meliyim", "maliyim", "bilirim", "ndayim", "ndeyim", "ttim", "ptim",
+                    "stim", "ldim", "ldum", "ndim", "rdim", "rdum", "gdim", "cagim", "cegim",
+                ]
+                .iter()
+                .any(|end| w.ends_with(end))
+        });
+    if own {
+        return false;
+    }
+    if fresh(prompt) || q.starts_with("tell me about ") {
+        return true;
+    }
+    if any(
+        "i me we us you your ben bana beni bende biz bize sen sana seni senin sence hatirla remember sohbet hafiza",
+    ) || words.iter().any(|w| {
+        w.len() > 6 && ["bilirsin", "yorsun", "misin", "musun"].iter().any(|end| w.ends_with(end))
+    }) {
+        return false;
+    }
+
+    let writing =
+        stem("cevir kisalt ozetle duzelt hesapla translat rewrit summar shorten proofread")
+            || any("yaz yazar siir hikaye fikra masal write draft poem story joke calculate");
+    let code = any(
+        "kod kodu kodda kodla python javascript typescript java rust sql html css fonksiyon function code script debug",
+    ) || prompt.contains(['=', '{', ';']);
+    if writing || code {
+        return false;
+    }
+
+    any(
+        "nedir kimdir nerededir nerede nereye hangi nasil neden kim kac nelerdir tarihi hakkinda \
+         karsilastir acikla explain compare when where why",
+    ) || phrase(&["ne zaman", "ne kadar"])
+        || [
+            "what is ",
+            "what are ",
+            "what was ",
+            "who is ",
+            "who was ",
+            "which ",
+            "how does ",
+            "how do ",
+            "how many ",
+            "how much ",
+            "how to ",
+        ]
+        .iter()
+        .any(|p| q.starts_with(p))
+}
+
 impl App {
-    pub(super) fn web_turn(&mut self, req: &Value, prompt: &str) -> Result<Value> {
+    /// `None` means the web had no evidence and the local model should answer.
+    pub(super) fn web_turn(&mut self, req: &Value, prompt: &str) -> Result<Option<Value>> {
         let start = Instant::now();
         emit(json!({"progress":{"phase":"web","percent":10}}))?;
         let cached = self.web_cache.as_ref().filter(|(key, time, _)| {
@@ -170,21 +227,28 @@ impl App {
         let mut answer = String::new();
         let mut first = None;
         if rows.is_empty() {
-            let direct = web["direct"].as_str();
-            let msg = if req["lang"] == "tr" {
-                "Bu soruyu güvenilir bir web kaynağından doğrulayamadım. Güncel bilgi eksik."
-            } else {
-                "I could not verify this with a relevant web source."
-            };
-            chunk(direct.unwrap_or(msg))?;
-            return Ok(
-                json!({"web":web,"unsaved":true,"tokens":0,"context":0,"ms":start.elapsed().as_millis()}),
-            );
+            if let Some(direct) = web["direct"].as_str() {
+                chunk(direct)?;
+                return Ok(Some(
+                    json!({"web":web,"unsaved":true,"tokens":0,"context":0,"ms":start.elapsed().as_millis()}),
+                ));
+            }
+            if !fresh(prompt) {
+                return Ok(None);
+            }
         }
         emit(json!({"progress":{"phase":"write","percent":70}}))?;
         let search_ms = start.elapsed().as_millis();
         let mut model = "web";
-        let tokens = if let Some(direct) = web["direct"].as_str() {
+        let tokens = if rows.is_empty() {
+            answer.push_str(if req["lang"] == "tr" {
+                "Bu soruyu güvenilir bir web kaynağından doğrulayamadım. Güncel bilgi gerektirdiği için tahmin yürütmüyorum."
+            } else {
+                "I could not verify this with a relevant web source. It needs current information, so I will not guess."
+            });
+            chunk(&answer)?;
+            0
+        } else if let Some(direct) = web["direct"].as_str() {
             answer.push_str(direct);
             first = Some(start.elapsed().as_millis());
             chunk(&answer)?;
@@ -261,7 +325,7 @@ impl App {
         };
         // Keep web excerpts out of automatic memory and cross-chat recall.
         result["id"] = json!(db.append_document(&turn, &result.to_string(), &[])?);
-        Ok(result)
+        Ok(Some(result))
     }
 }
 
@@ -293,5 +357,37 @@ mod tests {
             "Güncel haberler"
         ));
         assert!(!enabled(&auto, "latest password for user@example.org"));
+    }
+    #[test]
+    fn shared_routing_examples() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../../tests/routing.json")).unwrap();
+        let wrong: Vec<_> = cases
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["web"].is_boolean())
+            .filter(|c| enabled(&json!({"web":"auto"}), c["text"].as_str().unwrap()) != c["web"])
+            .map(|c| c["text"].as_str().unwrap())
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+    #[test]
+    fn only_current_facts_refuse_a_local_answer() {
+        for text in [
+            "Ankara hava durumu",
+            "dolar kaç TL",
+            "son dakika haberleri",
+            "latest iPhone price",
+        ] {
+            assert!(fresh(text), "{text}");
+        }
+        for text in [
+            "Fotosentez nedir?",
+            "Who is Alan Turing?",
+            "Osmanlı ne zaman kuruldu?",
+        ] {
+            assert!(!fresh(text), "{text}");
+        }
     }
 }

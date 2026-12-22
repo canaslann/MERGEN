@@ -1,0 +1,57 @@
+name: Check and package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install Python packages
+        run: python -m pip install Pillow numpy
+      - name: Rust checks
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --workspace --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --workspace --all-targets --locked
+      - name: Python tests
+        run: python -X utf8 -m unittest discover -s python/tests
+      - name: Desktop interface
+        run: |
+          npm.cmd --prefix ui ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd --prefix ui run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node ui/test-intent.mjs
+      - name: Package MERGEN.exe
+        run: |
+          New-Item -ItemType Directory -Force .tools | Out-Null
+          cargo build --release --locked -p mergen-cli --example desktop_worker
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ui/windows/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MERGEN
+          path: MERGEN.exe
+          if-no-files-found: error
+          retention-days: 14

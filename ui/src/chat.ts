@@ -7,7 +7,7 @@ export type Progress={phase:'web'|'pages'|'index'|'scan'|'merge'|'align'|'write'
 export type Match={value:string,text:string,context:string,page:number,part:number,multiple?:boolean}
 export type Comparison={semantic:boolean,rows:{kind:'same'|'different'|'related'|'single',title:[string,string]|null,cells:(Match|null)[]}[]}
 export type Source={name:string,page:number,part:number,text:string,sections?:Section[],reranked?:boolean,mode?:'hybrid'|'sampled'|'keyword'|'summary'|'excerpt'|'analysis'}
-export type Metrics = {createdFile?:{path:string,desktop:boolean,root?:string},windows?:boolean,searchMs?:number,web?:WebResult,model?:string,comparison?:Comparison,cached?:boolean,files?:Attachment[],sources?:Source[],id?:number, source?:number, unsaved?:boolean, tokens:number, ms:number, first:number, context:number, changed?:boolean}
+export type Metrics = {webMissed?:boolean,createdFile?:{path:string,desktop:boolean,root?:string},windows?:boolean,searchMs?:number,web?:WebResult,model?:string,comparison?:Comparison,cached?:boolean,files?:Attachment[],sources?:Source[],id?:number, source?:number, unsaved?:boolean, tokens:number, ms:number, first:number, context:number, changed?:boolean}
 type Action = {action:'private'|'leave'|'new'|'search'|'memory'|'help'}
 export type Turn = {question:string,answer:string,meta?:Metrics,files?:Attachment[]}
 export type Chat = {id:string,turns:Turn[],title?:string,updated?:string}
@@ -153,6 +153,14 @@ export async function stream(prompt:string,chat:Chat,files:Attachment[],secret:b
     if((secret||options.web==='off')&&/(?:deprem|sarsıntı|earthquake)/iu.test(prompt)&&/(?:bug[uü]n|d[uü]n|son |olmu[şs]|now|today|yesterday|latest|oldu)/iu.test(prompt)){
       append(secret?(options.lang==='tr'?'Gizli sohbette web kapalı. Güncel deprem kayıtlarını doğrulayamıyorum.':'Search is off in private chats. I cannot verify recent earthquakes.'):options.lang==='tr'?'Web kapalı. Güncel deprem kayıtlarını doğrulamak için Web’i açıp tekrar sor.':'Web is off. Enable it to check current earthquake reports.')
       return {unsaved:true,tokens:0,context:0,ms:0,first:0}
+    }
+  }
+  // "Bunu araştır" has no subject of its own. Search the previous question.
+  if(desktop&&!files.length&&!secret&&options.web!=='off'){
+    const before=chat.turns.at(-1)?.question
+    if(before&&before.length<=300&&/^(?:peki |şimdi )?(?:bunu|şunu|onu|bu konuyu)?\s*(?:bir |bi )?(?:web['’]?[dt]e |internette |internetten )?(?:araştır|ara|kontrol et|doğrula)(?:ır mısın| mısın)?[.!?]*$/iu.test(prompt.trim())
+      ||before&&before.length<=300&&/^(?:search|look up|research|check|verify) (?:it|that|this)(?: online| up)?[.!?]*$/i.test(prompt.trim())){
+      prompt=before.replace(/[\s.!?]+$/,'')+(options.lang==='tr'?' araştır':' search online')
     }
   }
   const replay=options.steps

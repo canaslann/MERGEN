@@ -102,6 +102,42 @@ class SearchTests(unittest.TestCase):
             self.assertIn("doğrulayamıyorum",web.web_search("Van deprem bugün")["direct"])
             read.assert_called_with(web.AFAD)
 
+    @patch.object(web, "web_read")
+    def test_generic_headlines(self, read):
+        now = web.web_now()
+        items = "".join(f"""<item><title>{t}</title><description>{t} ayrıntı</description>
+            <link>https://news.google.com/{i}</link><pubDate>{format_datetime(now)}</pubDate></item>"""
+            for i, t in enumerate(["Meclis toplandı", "Yeni tren hattı açıldı"]))
+        read.return_value = f"<rss><channel>{items}</channel></rss>"
+        for q in ["bugünkü haberler", "bugünün haberleri neler", "son dakika haberleri",
+                  "Bugün gündemde ne var?", "bana son haberleri ver", "give me the news", "latest news"]:
+            with self.subTest(q):
+                result = web.web_search(q)
+                self.assertEqual(len(result["items"]), 2)
+                self.assertTrue(result["fresh"])
+        self.assertTrue(any(c.args == ("https://news.google.com/rss",) for c in read.call_args_list))
+
+    @patch.object(web, "web_read", side_effect=TimeoutError)
+    def test_question_language(self, _):
+        for q in ["What is photosynthesis?", "Who is Alan Turing", "history of Istanbul"]:
+            self.assertEqual(web.web_search(q + " news")["lang"], "en", q)
+        for q in ["Fotosentez nedir", "IŞIK hızı", "Ankara haberleri"]:
+            self.assertEqual(web.web_search(q + " haber")["lang"], "tr", q)
+
+    @patch.object(web, "web_read")
+    def test_weather_needs_no_date(self, read):
+        read.return_value = """<a href="https://example.org" class='result-link'>Ankara hava durumu</a>
+        <td class='result-snippet'>Ankara için 5 günlük hava tahmini</td>"""
+        result = web.web_search("Ankara bugün hava nasıl")
+        self.assertEqual(len(result["items"]), 1)
+        self.assertTrue(result["fresh"])
+
+    def test_ascii_turkish_matches(self):
+        rows = [("Beşiktaş kazandı", "https://example.org", "Beşiktaş maçı", ""),
+                ("Isparta gülü", "https://example.com", "ISPARTA festivali", "")]
+        self.assertEqual(web.web_rank(rows, "besiktas haberleri")[0]["url"], "https://example.org")
+        self.assertEqual(web.web_rank(rows, "ısparta haberleri")[0]["url"], "https://example.com")
+
     @patch.object(web,"web_read")
     def test_no_stale_or_undated_news(self,read):
         read.return_value="""<a href="https://example.org" class='result-link'>Ankara 2023</a>

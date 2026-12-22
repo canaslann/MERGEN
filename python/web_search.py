@@ -151,7 +151,11 @@ def web_feed(q,lang,news, bing_news=False):
     if news:
         country="TR" if lang=="tr" else "US"
         topic=re.sub(r"(?i)\b(güncel|haberleri|haberler|latest|news|recent|today|bugün)\b"," ",q).strip()
-        if bing_news:
+        if not web_terms(q):
+            if bing_news:
+                return
+            data = web_read("https://news.google.com/rss", hl=lang,gl=country,ceid=country+":"+lang)
+        elif bing_news:
             data = web_read("https://www.bing.com/news/search", q=topic or q, format="rss", setlang=lang, cc=country)
         else:
             data=web_read("https://news.google.com/rss/search",q=(topic or q)+(" when:1d" if re.search("today|bugün",q,re.I) else " when:7d"),hl=lang,gl=country,ceid=country+":"+lang)
@@ -174,11 +178,12 @@ def web_feed(q,lang,news, bing_news=False):
 
 
 def web_tokens(s):
-    return set(re.findall(r"[^\W_]{2,}",s.casefold().replace("i\u0307","i")))
+    return set(re.findall(r"[^\W_]{2,}",web_fold(s)))
 
 
 def web_terms(query):
-    return web_tokens(query)-set("what when how the where is who of in for to are about and explain today latest current news nedir ne nasıl bir için ve ile hakkında hangi kaç güncel bugün son haberleri haberler mi kadar var kim does do çalışır nelerdir this yesterday dün".split())
+    # Generic words such as "bugünkü haberler" ask for any headline.
+    return {t for t in web_tokens(query) if not t.startswith(("haber","bugun","gundem","headline"))}-web_tokens("what when how the where is who of in for to are about and explain today latest current news nedir ne nasıl bir için ve ile hakkında hangi kaç güncel bugün son haberleri haberler mi kadar var kim does do çalışır nelerdir this yesterday dün son dakika neler ver bana give me tell show us var oldu olan olmuş en yeni recent breaking please lütfen")
 
 
 def web_hits(terms, words):
@@ -365,7 +370,7 @@ def web_passage(row, query):
 
 
 def web_search(query, report=None):
-    lang="tr" if re.search(r"[çğıöşüİ]|\b(nedir|kimdir|kim|ne|nerede|nelerdir|hangi|kadar|haber|son|ve|için|ara|nerede|bilgi|ver)\b",query,re.I) else "en"
+    lang="tr" if re.search(r"[çğıöşüÇĞİÖŞÜ]",query) or re.search(r"\b(nedir|kimdir|kim|ne|nerede|nelerdir|hangi|kadar|haber|son|ve|için|ara|nerede|bilgi|ver)\b",query,re.I) else "en"
     if re.search(r"\b(bugun\w*|dun|son|guncel|arastir\w*|deprem\w*|olmus|oldu|sarsinti\w*)\b",web_fold(query)):
         lang="tr"
     official=web_quake(query,lang)
@@ -377,6 +382,9 @@ def web_search(query, report=None):
     if not q:
         return {"items":[]}
     news=bool(web_day(query) or re.search(r"\b(news|latest|current|recent|guncel|haber\w*|son dakika|olmus|oldu|live|canli|now)\b",web_fold(query)))
+    # Weather pages rarely carry a publication date, so do not require one.
+    if re.search(r"\b(hava|weather|forecast)\b", web_fold(query)) and not re.search(r"\b(haber\w*|news)\b", web_fold(query)):
+        news=False
     jobs=[(web_duck,q,lang),(web_feed,q,lang,news)]
     if news:
         jobs.append((web_feed, q, lang, True, True))
@@ -415,4 +423,4 @@ def web_search(query, report=None):
     headlines = bool(re.search(r"\b(news|headlines|haber\w*|son dakika)\b", query, re.I))
     if headlines and any(r["date"] for r in selected):
         selected = [r for r in selected if r["date"]]
-    return {"dated": news,"headlines": headlines or news, "lang": lang, "items": selected, "query": q, "day": web_now().date().isoformat(), "fresh": news or bool(re.search(r"price|fiyat|kur[u]?\b|weather|hava durumu|live|canlı|now|şu an|saat|son |version|sürüm", q, re.I))}
+    return {"dated": news,"headlines": headlines or news, "lang": lang, "items": selected, "query": q, "day": web_now().date().isoformat(), "fresh": news or bool(re.search(r"price|fiyat|kur[u]?\b|\bweather\b|\bhava\b|live|canlı|now|şu an|saat|son |version|sürüm", q, re.I))}

@@ -1,6 +1,6 @@
 # MERGEN geliştirme sırası ve yapılacaklar
 
-**Sıradaki iş: Sağlamlaştırma, Paket 1.** Ana sırada 1–10 bitti, 11. aşama (mobil erişim ve bildirimler) sırada. 11'e geçmeden önce aşağıdaki paketler tamamlanacak. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
+**Sıradaki iş: Paket 1'in gerçek bilgisayarda denenmesi, ardından Paket 2.** Ana sırada 1–10 bitti, 11. aşama (mobil erişim ve bildirimler) sırada. 11'e geçmeden önce aşağıdaki paketler tamamlanacak. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
 
 ### 22 Aralık 2026 — Kod incelemesi sonrası yol haritası
 
@@ -12,16 +12,19 @@ Defterdeki sıra aynı. İncelemede sohbeti, hafızayı ve görevleri bozan hata
 - [x] 8–10. aşama değişikliklerini commit et ve GitHub'a gönder. 31 değişen ve 15 yeni dosya.
 
 **Paket 1 — Doğru yanıt** (en çok hissedilecek düzeltmeler)
-- [ ] 1.1 **[D]** Web otomatik modu sohbeti kesiyor. "Peki neden?", "Bunu açıkla", "Son cevabını kısalt", "Şimdi İngilizceye çevir", "Hangi dili seviyorum?" ve "Kendimi neden kötü hissediyorum?" web'e gidiyor. Bu yol sohbet geçmişini ve hafızayı kullanmıyor, ham cümle arama servislerine gönderiliyor. Takip soruları, kişisel sorular ve metin işleme istekleri yerelde kalmalı. `desktop/web.rs` `enabled`, `web_turn`
+- [x] 1.1 **[D]** Web otomatik modu sohbeti kesiyor. "Peki neden?", "Bunu açıkla", "Son cevabını kısalt", "Şimdi İngilizceye çevir", "Hangi dili seviyorum?" ve "Kendimi neden kötü hissediyorum?" web'e gidiyor. Bu yol sohbet geçmişini ve hafızayı kullanmıyor, ham cümle arama servislerine gönderiliyor. Takip soruları, kişisel sorular ve metin işleme istekleri yerelde kalmalı. `desktop/web.rs` `enabled`, `web_turn`
   - Hedef davranış (kullanıcı kararı): sohbet, kişisel sorular, takip soruları ve metin işleri yerelde. Güncel bilgi, modelin emin olamadığı bilgi soruları ve açık araştırma istekleri web'de.
   - Yalnızca modelin "bilmiyorum" demesine güvenme, küçük modeller yanlış bilgiyi emin biçimde söyleyebilir. Soru türü kuralları ile yerel model sınıflandırmasını birlikte kullan, sonucu 1.7 örnek setiyle ölç.
   - Takip sorusu araştırma gerektiriyorsa önce yerel model onu tek başına anlaşılır, kişisel bilgi içermeyen bir aramaya çevirsin.
-- [ ] 1.2 **[O]** Web sonuç vermezse veya internet yoksa soru yanıtsız kalıyor ve kaydedilmiyor. Güncellik gerektirmeyen soruda yerel modele dön ve yanıtın web'den doğrulanmadığını belirt. `desktop/web.rs`
-- [ ] 1.3 **[D]** Web, belge ve Windows işlemi içeren turlar sonraki mesajın bağlamına girmiyor. "Sohbetler arası aramadan gizle" ile "bu sohbetin bağlamından çıkar" ayrı işaretler olmalı. `history.rs` `append_details`, `select`
-- [ ] 1.4 **[D]** Sıradan cümleler uygulama komutu sayılıyor. "Bu konuyu aç", "Start explaining recursion", "Yeni sohbet aç" ve "Yarın saat 9'da Chrome'u aç" örnekleri. "Bir web uygulaması yap" Hermes'e gidiyor. Uygulama kataloğunda eşleşme yoksa veya Hermes planı boşsa sohbete dön. `intent.ts`
-- [ ] 1.5 **[D]** İçinde "i" geçen İngilizce web soruları Türkçe sayılıyor. `web_search.py` `web_search`, `re.I`
-- [ ] 1.6 **[D]** "Bugünkü haberler", "son dakika haberleri" ve "bugün gündemde ne var" sonuç vermiyor. "Ankara bugün hava nasıl" tarihsiz sonuçları eliyor. Sabah özetinin ön koşulu. `web_search.py` `web_terms`
-- [ ] 1.7 TR/EN örnek cümle seti kur: web'e gitmeli, yerelde kalmalı, işlem olmalı, sohbet olmalı. Her yönlendirme değişikliğinde çalışsın.
+- [x] 1.2 **[O]** Web sonuç vermezse veya internet yoksa soru yanıtsız kalıyor ve kaydedilmiyor. Güncellik gerektirmeyen soruda yerel modele dön ve yanıtın web'den doğrulanmadığını belirt. `desktop/web.rs`
+- [x] 1.3 **[D]** Web, belge ve Windows işlemi içeren turlar sonraki mesajın bağlamına girmiyor. "Sohbetler arası aramadan gizle" ile "bu sohbetin bağlamından çıkar" ayrı işaretler olmalı. `history.rs` `append_details`, `select`
+- [x] 1.4 **[D]** Sıradan cümleler uygulama komutu sayılıyor. "Bu konuyu aç", "Start explaining recursion", "Yeni sohbet aç" ve "Yarın saat 9'da Chrome'u aç" örnekleri. "Bir web uygulaması yap" Hermes'e gidiyor. Uygulama kataloğunda eşleşme yoksa veya Hermes planı boşsa sohbete dön. `intent.ts`
+- [x] 1.5 **[D]** İçinde "i" geçen İngilizce web soruları Türkçe sayılıyor. `web_search.py` `web_search`, `re.I`
+- [x] 1.6 **[D]** "Bugünkü haberler", "son dakika haberleri" ve "bugün gündemde ne var" sonuç vermiyor. "Ankara bugün hava nasıl" tarihsiz sonuçları eliyor. Sabah özetinin ön koşulu. `web_search.py` `web_terms`
+- [x] 1.7 TR/EN örnek cümle seti kur: web'e gitmeli, yerelde kalmalı, işlem olmalı, sohbet olmalı. Her yönlendirme değişikliğinde çalışsın.
+- Uygulandı (22 Aralık 2026): yönlendirme yerel kurallarla çalışıyor, örnekler `tests/routing.json` içinde. "Bunu araştır" önceki soruyu arar. Güncel bilgi gereken soruda web yoksa tahmin edilmez, diğerlerinde yerel yanıt "doğrulanmadı" notuyla gelir. Web otomatikken izin engelliyse soru yerelde yanıtlanır. Belirsiz Hermes planında sohbete dönülmüyor, çünkü model yapılmamış işi yapılmış gibi anlatabilir. Bunun yerine Hermes'e giden cümleler daraltıldı.
+- [ ] 1.8 Kalan: "Bunun fiyatı ne?" gibi güncel takip sorularını yerel modelle tek başına anlaşılır aramaya çevir. Kuralların kararsız kaldığı sorularda yerel model sınıflandırmasını ekle ve gerçek modelle ölç.
+- [ ] 1.9 Gerçek model, gerçek web ve MERGEN.exe ile kullanıcı denemesi.
 - Bitti sayılır: örnek setin tamamı geçer, internet kapalıyken "Fotosentez nedir?" yanıtlanır, web yanıtından sonra "bunu kısalt" önceki yanıtı kısaltır.
 
 **Paket 2 — Hafızaya güven**
@@ -55,7 +58,7 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 **Paket 4 — Belgeler ve ses**
 - [ ] 4.1 **[D]** DOCX sekme ve satır sonları siliniyor. "Fiyat⇥100 TL" "Fiyat100 TL" oluyor. `documents.py`
 - [ ] 4.2 **[D]** Türkçe Excel'den gelebilen cp1254 ve UTF-16 CSV/TXT dosyaları reddediliyor. `documents.py`
-- [ ] 4.3 **[D]** "YILLIK İZİN" ile "yıllık izin", "besiktas" ile "Beşiktaş" eşleşmiyor. Tek ortak normalleştirme kullan. `full_document.py`, `web_search.py`
+- [ ] 4.3 **[D]** "YILLIK İZİN" ile "yıllık izin" eşleşmiyor. Web araması düzeltildi, belge analizi kaldı. `full_document.py`
 - [ ] 4.4 **[D]** Karşılaştırma aynı değeri bazen farklı gösteriyor. Parçalara bölmeden önce karşılaştır. `compare_documents.py`
 - [ ] 4.5 **[D]** "yaz" var olan dosyanın içeriğini değiştiriyor, onay ekranı kaybolacak metni göstermiyor. Fark göster ve yedek al. "ekle" yeni satırdan başlasın. `chat.ts`, `desktop/windows.rs`
 - [ ] 4.6 **[O]** Sesli sohbette 25 saniye içinde aynı sözü tekrarlamak yankı sayılıyor. Öksürük veya klavye sesi düşünme aşamasında yanıtı kesebiliyor. `LiveVoice.tsx`
@@ -65,7 +68,7 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 **Paket 5 — Kurulum ve otomatik test**
 - [ ] 5.1 **[D]** README'nin ilk adımı numpy kurmuyor, bu durumda resim ekleri "geçersiz dosya" oluyor. `visual_reader.py`
 - [ ] 5.2 Python bağımlılıklarını sürümleriyle tek dosyada topla ve proje içi ortam kullan. İşçi şu an PATH üzerindeki `python` komutuna bağlı.
-- [ ] 5.3 GPU gerektirmeyen testler için GitHub Actions ekle (Rust, clippy, Python, tsc, intent). `windows-latest` kullan. clippy Linux'ta tek bir gereksiz `mut` uyarısıyla duruyor.
+- [x] 5.3 GPU gerektirmeyen testler ve MERGEN.exe paketlemesi GitHub Actions üzerinde, `.github/workflows/check.yml`.
 
 ---
 

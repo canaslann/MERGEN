@@ -1,6 +1,10 @@
 // Only the current user message is eligible. No model, web, or document output
 // can add steps. Parse the whole request before starting any operation.
 export type Step={op:string,app?:string,command?:string,path?:string,to?:string,content?:string,desktop?:boolean,append?:boolean,unnamed?:boolean,english?:boolean}
+const plain=(s:string)=>s.replace(/İ/g,'i').toLowerCase().replace(/ı/g,'i').normalize('NFD').replace(/\p{M}/gu,'')
+// Everyday sentences share the "X aç" and "start X" shape with app launches.
+const ordinary=/^(?:bu|su|bir|baska|yeni|this|that|these|a|an|with|by|from|over|up|new)\s|^\w{4,}ing\s|^(?:chat|conversation|source)$|\b(?:konu(?:yu|sunu)?|sohbet(?:i|ini)?|isik(?:lar)?|isigi?|klasor(?:u|unu)?|dosya(?:yi|sini)?|sekme(?:yi|sini)?|pencere(?:yi)?|proje(?:yi|sini)?|soru(?:yu)?|kapi(?:yi)?|televizyon(?:u)?|klima(?:yi)?|projects|questions?|topic|lights?|door)\b/
+const later=/\b(?:yarin|tomorrow|tonight)\b|\bsaat \d|\b\d+ (?:dakika|saat|minutes?|hours?)\b|\b\d{1,2}[:.]\d\d\b/
 const clean=(s:string)=>s.trim().replace(/^[“"‘]|[”"’]$/gu,'').trim()
 const file=(s:string)=>clean(s).replace(/\\/g,'/')
 function renamed(source:string,requested:string){
@@ -19,6 +23,7 @@ function parseClause(raw:string):Step|undefined{
     .replace(/(aç|kapat|oluştur|başlat|çalıştır|göster|yaz|ekle|sil|kopyala|taşı|listele|oku)(?:abilir|ebilir|yabilir|yebilir)$/iu,'$1')
     .replace(/^(?:bir\s+)?(?:tane\s+)?(?=not defteri)/iu,'')
   if (!s || /(?:^|\s)(?:not now|don't|do not|don't ever|sakın|asla|nasıl|neden|örneğin|diyelim|eğer|if|how to|explain|pretend|imagine|instead of|hariç|değil)(?:\s|$)/iu.test(s))return
+  s=s.replace(/\s(aç|kapat|başlat)(?:sana|ın[ıi]z|[ıi]n)$/iu,' $1')
   s=s.replace(/^masa ?[uü]st[uü](?:n[dD]e(?:ki)?|ne|mde(?:ki)?|me|mda)?(?=\s)/iu,'Masaüstünde')
     .replace(/^(.+?)\s+masa ?[uü]st[uü](?:nde|ne|mde|me)\s+(aç|oluştur|yarat|yap)$/iu,'Masaüstünde $1 $2')
     .replace(/\b(?:olustur|oluştur)$/iu,'oluştur').replace(/\s+ac$/iu,' aç')
@@ -88,7 +93,8 @@ function parseClause(raw:string):Step|undefined{
   }else if((m=s.match(/^(open|launch|start|close|quit)\s+(.+)$/iu))){
     app=m[2];close=/close|quit/iu.test(m[1])
   }
-  app=clean(app).replace(/\.exe$/iu,'')
+  app=clean(app).replace(/\.exe$/iu,'').replace(/^the\s+/iu,'')
+  if(ordinary.test(plain(app)))return
   if(app&&!desktop&&app.length<=100&&!/[\\/:;"<>|?*]/.test(app)&&
      !/(?:^|\s)(?:klasör|dosya|folder|file|çünkü|deyince|yerine|veya|or|şunu|bunu|komutunu|the following|again|all|tüm|bütün)(?:\s|$)/iu.test(app)&&
      !/\.(?:txt|md|jpg|png|docx|pdf|csv)$/iu.test(app)){
@@ -111,6 +117,8 @@ export function plan(prompt:string):Step[]|undefined{
     parts.push(...bits)
   })
   const steps=parts.map(parseClause)
+  // Never run a request for later right now.
+  if(steps.some(step=>step?.app&&later.test(plain(step.app))))return []
   if(parts.length>6)return steps.some(Boolean)?[]:undefined
   // A single verb can govern a list of application names. Never infer a
   // second file action or interpret an arbitrary trailing clause as one.
@@ -150,6 +158,9 @@ export function plan(prompt:string):Step[]|undefined{
 export function needsPlanner(prompt:string){
   const s=prompt.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/ı/g,'i')
   if(prompt.length>600||/[\r\n\`"<>]/.test(prompt)||/(?:^|\s)(?:nasil|neden|asla|sakin|ornek|eger|anlat|acikla|yapma|acma|olusturma|gosterme|acmayi|acmak|gostermek|olusturmak|sil|how|why|explain|delete|remove|never|don't|do not|if)\b/.test(s))return false
+  // Hermes can create only folders and empty text files. Writing an app or
+  // a workout program is a job for the chat model.
+  if(/\b(?:olustur|hazirla|kur|yarat|yap|create|make)\w*\b/.test(s)&&!/\b(?:klasor|dosya|metin belgesi|folder|text file|empty file)/.test(s))return false
   return /(?:uygulama|program|uygulamasi|application|masa ?ustu|desktop|not defteri|notepad|hesap makinesi|calculator|paint|bilgisayar\w* adi|kullanici adi|computer name|username)/.test(s)
     && /\b(?:ac|kapat|close|baslat|getir|goster|listele|sirala|olustur|hazirla|kur|yarat|yap|open|launch|show|list|create|make|start)\w*\b/.test(s)
 }

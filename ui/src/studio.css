@@ -185,3 +185,4 @@ dialog::backdrop{background:#09090c9e;backdrop-filter:blur(4px)}
 .answer .prose{white-space:normal}
 .answer .prose p{white-space:pre-wrap}
 .app .webRef{background:#3d364d;color:#e7dbff}
+.webMissed{display:block;margin:6px 0;font-size:12px;color:var(--sub)}

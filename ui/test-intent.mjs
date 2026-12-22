@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {plan,needsPlanner} from './src/intent.ts'
+for(const {text,action} of JSON.parse(readFileSync(new URL('../tests/routing.json',import.meta.url),'utf8'))){
+  const steps=plan(text)
+  assert.equal(steps?steps[0]?.op||'unclear':'chat',action,text)
+  if(action==='chat')assert.equal(needsPlanner(text),false,text)
+}
 assert.deepEqual(plan("Masaüstünde Projeler adında bir klasör oluştur ve Not Defteri'ni aç"),[
   {op:'createFolder',path:'Projeler',desktop:true},{op:'openApp',app:'Not Defteri'}])
 for(const [input,op,app] of [

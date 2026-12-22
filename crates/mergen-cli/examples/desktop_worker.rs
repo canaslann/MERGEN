@@ -403,8 +403,12 @@ impl App {
         if !private && retain {
             self.normal()?;
         }
+        let mut web_missed = false;
         if !private && retain && web::enabled(req, prompt) {
-            return self.web_turn(req, prompt);
+            if let Some(result) = self.web_turn(req, prompt)? {
+                return Ok(result);
+            }
+            web_missed = true;
         }
         let model = self.routed(req)?;
         self.load(model)?;
@@ -476,6 +480,9 @@ impl App {
         };
         let mut result = json!({"model":model,"tokens":tokens,"ms":timer.elapsed().as_millis(),"first":first,
             "context":session.turns(),"unsaved":!retain});
+        if web_missed {
+            result["webMissed"] = json!(true);
+        }
         if let Some(c) = context {
             let chats = self.chats.as_mut().unwrap();
             result["source"] = json!(c.source);

@@ -41,6 +41,14 @@ impl Gate {
         if windows::ACTIONS.contains(&op) && req["desktop"] == true && reply.is_none() {
             req["approvedRoot"] = json!(windows::root_for(policy, &req)?);
         }
+        // An automatic search is optional. If web is off for the assistant,
+        // answer locally instead of rejecting the question.
+        if op == "chat" && req["web"] == "auto" {
+            let rules = policy.snapshot()?;
+            if rules["web"] == "block" || rules["paused"] == true {
+                req["web"] = json!("off");
+            }
+        }
         let prompt = req["prompt"].as_str().unwrap_or_default();
         let private = req["private"] == true || mergen_core::off_the_record(prompt);
         let tool = match op {
