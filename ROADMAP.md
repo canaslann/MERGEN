@@ -209,7 +209,7 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 - python/check_hermes.py geçici profilde iki Türkçe plan, engelleme, durdurma, klasör oluşturma reddi ve kabulü ile kısa İngilizce yanıt ve denklem için otomatik model seçimini sınar.
 - 75 Rust testi geçti, iki isteğe bağlı test atlandı. ui/test-intent.mjs, ui/test.mjs ve ui/test-desktop.mjs --hermes geçti. Gerçek modelle otomatik plan ve iptal doğrulandı. Hermes isteklerinde Ollama yerel API ile aynı GPU ve bağlam ayarlarını koruyor. Son arayüz testinde tek yükleme ve 20,5 saniyelik plan çıkarımı görüldü. İlk yükleme, Python başlatma ve model değiştirme gecikmeleri ayrıca sürüyor.
 - MERGEN.exe yeniden paketlendi. --smoke-test uygulama dosyalarını target/smoke-profile altında açar. Gerçek WebView2 ile TR/EN, boş dosya, simüle uygulama açma, belge analizini iptal edip tekrar başlatma ve Ankara yanıtı doğrulandı. Normal kullanıcı profili değiştirilmedi.
-- Kullanıcının uzun vadeli hedefi OpenAI Skydive benzeri bir akış. 9. aşamada izinli ekran algısı, hedef pencere, eylem sonucunu tekrar gözlemleme, anlık durdurma ve yön değiştirme. 10. aşamada sesle kesme ve yönlendirme. İlk yerel uygulama yukarıdaki 8–10 notlarında.
+- Kullanıcının uzun vadeli hedefi ekranı görüp adım adım ilerleyen bir akış. 9. aşamada izinli ekran algısı, hedef pencere, eylem sonucunu tekrar gözlemleme, anlık durdurma ve yön değiştirme. 10. aşamada sesle kesme ve yönlendirme. İlk yerel uygulama yukarıdaki 8–10 notlarında.
 
 ### 7. aşama — Edge ve Epic Games kapatma düzeltmesi
 
