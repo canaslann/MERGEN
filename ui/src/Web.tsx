@@ -11,6 +11,7 @@ export function WebSources({web,tr,ms}:{web:WebResult,tr:boolean,ms?:number}){
   }
   if(!web.items.length&&!web.official)return null
   if(web.official==='AFAD'&&!web.items.length)return <button className="sourceLink" onClick={()=>void openSource('https://deprem.afad.gov.tr/last-earthquakes.html')}><ExternalLink/>AFAD · {tr?'Son depremleri aç':'Open recent earthquakes'}</button>
+  if(!web.items.length)return null
   return <section className="webSources">
     <div><Globe2/>{tr?'Web kaynakları':'Web sources'} · {web.day}
       {web.cached?<small>{tr?'Önbellekten':'Cached'}</small>:ms!==undefined&&<small>{(ms/1000).toFixed(1)} s</small>}

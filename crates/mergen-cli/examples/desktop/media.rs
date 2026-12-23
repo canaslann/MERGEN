@@ -341,7 +341,9 @@ impl App {
                 let mut first = None;
                 let mut answer = String::new();
                 let mut receive = |s: &str| {
-                    first.get_or_insert(start.elapsed().as_millis());
+                    if !s.is_empty() {
+                        first.get_or_insert(start.elapsed().as_millis());
+                    }
                     answer.push_str(s);
                     chunk(s)
                 };
@@ -361,7 +363,7 @@ impl App {
                             labels[*i]["name"]
                         ));
                     }
-                    let fast = if req["detail"] != true {
+                    let fast = if req["detail"] != true && !self.single() {
                         self.fast_image(prompt, &pictures, &evidence).ok()
                     } else {
                         None

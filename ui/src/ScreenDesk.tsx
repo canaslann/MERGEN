@@ -1,15 +1,17 @@
 import {useEffect,useRef,useState} from 'react'
 import {ArrowDown,ArrowUp,AudioLines,Eye,Maximize2,Minimize2,MousePointer2,RefreshCw,Scan,Square,X} from 'lucide-react'
-import {rpc} from './chat'
+import {rpc,needsReview} from './chat'
 import {parseActions,fold,type Action} from './screenPlan'
 import {LiveVoice} from './LiveVoice'
 
 type Target={hwnd:number,pid:number,born:number,title:string,app:string}
-type Item={index:number,identity:string,label:string,role:string,clickable:boolean,writable:boolean,scroll:boolean,x:number,y:number,width:number,height:number}
+type Item={index:number,identity:string,label:string,role:string,clickable:boolean,writable:boolean,scroll:boolean,focused?:boolean,x:number,y:number,width:number,height:number}
 type Frame={items:Item[],image:string,stamp:string}
 type Point={x:number,y:number}
 type Props={tr:boolean,close:()=>void,mic:string,initial?:string}
 const usable=(c:Item)=>c.clickable||c.writable||c.scroll
+// Overlays stay on top of every other window without being used.
+const overlay=/overlay|nvidia|textinput|screenclip|widgets|rainmeter/i
 
 export function ScreenDesk({tr,close,mic,initial}:Props){
   const t=(a:string,b:string)=>tr?a:b
@@ -29,6 +31,14 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
   const [live,follow]=useState(false)
   const activity=useRef({volume:0})
   const job=useRef<AbortController|null>(null)
+  // A request that opened this panel runs once, after the window is read.
+  const first=useRef(initial||'')
+  const [queued,start]=useState('')
+  useEffect(()=>{
+    if(!queued||busy||!target||!frame)return
+    start('')
+    void execute(queued)
+  },[queued,busy,target,frame])
   const stop=()=>{if(job.current)tell(t('Durduruldu. Son adımı pencerede kontrol et.','Stopped. Check the last action in the window.'));job.current?.abort();job.current=null;wait('');follow(false)}
   const reset=()=>{capture(undefined);pick(undefined);mark(undefined);fill('');find('');record([]);tell('');follow(false)}
   async function run(label:string,work:(signal:AbortSignal)=>Promise<string>){
@@ -48,7 +58,7 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
         if(controller.signal.aborted)return
       }
       const note=error==='permission'?t('İzin verilmedi.','Permission denied.'):
-        error==='changed'?t('Hedef değişti. Listeyi yenileyip pencereyi tekrar seç.','Target changed. Refresh the window list and select again.'):
+        error==='changed'?t('Pencere kapandı veya içeriği değişti. Pencereyi tekrar seç.','The window closed or its content changed. Select it again.'):
         error==='blocked'?t('Korumalı veya salt okunur alan.','Protected or read-only control.'):
         error==='unsupported'?t('Bu öğe işlemi desteklemiyor.','This control does not support the action.'):
         error==='focus'?t('Pencere öne getirilemedi. Hedefi açıp tekrar dene.','Could not focus the window. Bring it forward and try again.'):
@@ -60,7 +70,17 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
     stop();reset();select(undefined)
     void run(t('Pencereler aranıyor','Finding windows'),async signal=>{
       const result=await rpc<{windows:Target[]}>({op:'screenList',private:true},signal)
-      list(result.windows);return result.windows.length?'':t('Açık pencere bulunamadı.','No visible windows.')
+      list(result.windows)
+      if(!result.windows.length)return t('Açık pencere bulunamadı.','No visible windows.')
+      // Windows lists them front to back, so the first is the one used last.
+      const recent=result.windows.find(w=>!overlay.test(w.app+' '+w.title))
+      if(!recent)return ''
+      select(recent)
+      await read(recent,signal)
+      const wanted=first.current
+      first.current=''
+      if(wanted&&parseActions(wanted).length&&!await needsReview())start(wanted)
+      return t('Bir öğe seç veya ne yapmak istediğini söyle.','Select a control or describe the task.')
     })
   }
   useEffect(()=>{
@@ -95,8 +115,17 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
   async function locate(snapshot:Frame,prompt:string,signal:AbortSignal,kind?:Action['kind']){
     const options=snapshot.items.filter(i=>kind==='click'?i.clickable:kind==='fill'?i.writable:kind?i.scroll:usable(i))
     const input=fold(prompt)
-    const direct=options.filter(i=>i.label&&fold(i.label)===input)
+    // "araya" and "tamama" still name the controls Ara and Tamam.
+    const named=(label:string)=>input===label||input.startsWith(label)&&/^'?(?:[yns]?[aeiu]|[yns]?[iu]n[ae])$/.test(input.slice(label.length))
+    let direct=options.filter(i=>i.label&&fold(i.label)===input)
+    if(!direct.length)direct=options.filter(i=>i.label&&named(fold(i.label)))
     if(direct.length===1)return direct[0]
+    if(!input&&kind==='fill'){
+      const focused=options.filter(i=>i.focused)
+      if(focused.length===1)return focused[0]
+      const search=options.filter(i=>/\b(?:ara|arama|search|adres|address)\b/.test(fold(i.label)))
+      if(options.length>1&&search.length===1)return search[0]
+    }
     if(direct.length>1||!options.length)return
     if(!input)return options.length===1?options[0]:undefined
     const ranked=options.sort((a,b)=>Number(!!b.label&&input.includes(fold(b.label)))-Number(!!a.label&&input.includes(fold(a.label))))
@@ -109,23 +138,25 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
     change(prompt);follow(false)
     const actions=parseActions(prompt)
     if(!actions.length){
-      const note=t('Örnek: Arama alanına "Ankara" yaz ve Ara düğmesine tıkla.','Try: Type "Ankara" into Search and click Go.')
+      const note=t('Bunu anlayamadım. Örnek: Arama alanına Ankara yaz ve enter’a bas.','I did not get that. Try: Type Ankara into Search and press Enter.')
       tell(note);return note
     }
     return run(t('Plan hazırlanıyor','Preparing plan'),async signal=>{
       let current=await read(target,signal)
-      let done=0,uncertain=false
+      let done=0,uncertain=false,filled:Item|undefined
       for(const step of actions){
-        const status=(done+1)+' / '+actions.length+' · '+step.label
+        const status=(done+1)+' / '+actions.length+' · '+(step.label||step.text||(step.kind==='enter'?'Enter':t('Pencere','Window')))
         wait(status)
-        let hit=step.kind==='focus'?undefined:await locate(current,step.label,signal,step.kind)
-        if(!hit&&step.kind!=='focus'){
+        const aimless=step.kind==='focus'||step.kind==='enter'
+        let hit=step.kind==='enter'?filled:aimless?undefined:await locate(current,step.label,signal,step.kind)
+        if(!hit&&!aimless){
           await new Promise(resolve=>setTimeout(resolve,500))
           current=await read(target,signal)
           hit=await locate(current,step.label,signal,step.kind)
           if(!hit)return status+t(' · Hedef bulunamadı. Öğeyi elle seç veya isteğini değiştir.',' · No unique target. Select a control or change the task.')
         }
         if(hit)choose(hit)
+        if(step.kind==='fill')filled=hit
         if(signal.aborted)throw 'permission'
         const result=await rpc<{verified:boolean}>({op:'screenAct',kind:step.kind,target,identity:hit?.identity,text:step.text||'',private:true},signal)
         done++
@@ -135,7 +166,7 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
         if(!result.verified){
           uncertain=true
           const changed=JSON.stringify(current.items)!==JSON.stringify(next.items)
-          if(!changed||step.kind!=='click')return status+t(' · Sonucu doğrulayamadım. Pencereyi kontrol et.',' · Unverified. Check the window.')
+          if(!changed||step.kind!=='click'&&step.kind!=='enter')return status+t(' · Sonucu doğrulayamadım. Pencereyi kontrol et.',' · Unverified. Check the window.')
           if(done===actions.length)return status+t(' · Pencere değişti. Sonucu kontrol et.',' · Window changed. Review the result.')
         }
         current=next
@@ -212,7 +243,7 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
         {item&&<i style={{left:item.x*100+'%',top:item.y*100+'%',width:item.width*100+'%',height:item.height*100+'%'}}/>}
         {point&&<MousePointer2 style={{left:point.x*100+'%',top:point.y*100+'%'}}/>}
       </div>}
-      {frame&&<><small>{t('Örn. Arama alanına "Ankara" yaz ve Ara düğmesine tıkla.','Try: Type "Ankara" into Search and click Go.')}</small><input placeholder={t('Örn. Ayarlar nerede?','e.g. Where are settings?')} maxLength={300} disabled={!!busy} value={query} onChange={e=>change(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)void (parseActions(query).length?execute(query):ask(query))}}/>
+      {frame&&<><small>{t('Örn. Arama alanına Ankara yaz ve enter’a bas.','Try: Type Ankara into Search and press Enter.')}</small><input placeholder={t('Örn. Ayarlar nerede?','e.g. Where are settings?')} maxLength={300} disabled={!!busy} value={query} onChange={e=>change(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)void (parseActions(query).length?execute(query):ask(query))}}/>
         <div className="duo">
           <button disabled={!query||!!busy} className="go" onClick={()=>void ask(query)}>{t('Bana göster','Show me')}</button>
           <button disabled={!query||!!busy} onClick={()=>void execute(query)}>{t('Uygula','Run')}</button>

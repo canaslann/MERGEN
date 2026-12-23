@@ -1,6 +1,34 @@
 # MERGEN geliştirme sırası ve yapılacaklar
 
-**Sıradaki iş: Paket 1'in gerçek bilgisayarda denenmesi, ardından Paket 2.** Ana sırada 1–10 bitti, 11. aşama (mobil erişim ve bildirimler) sırada. 11'e geçmeden önce aşağıdaki paketler tamamlanacak. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
+**Sıradaki iş: 24 Aralık sürümünün gerçek bilgisayarda denenmesi, ardından Paket 3'ün kalanı.** Ana sırada 1–10 bitti, 11. aşama (mobil erişim ve bildirimler) sırada. 11'e geçmeden önce aşağıdaki paketler tamamlanacak. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
+
+### 24 Aralık 2026 — Gerçek kullanımın incelenmesi (00:59–01:08, 25 mesaj)
+
+- Spotify: "Spotifydan Motive Exorcist sarkisini ac" yalnızca pencereye yazı yazıp tamam sayılıyordu. Yeni `musicSearch` işlemi `spotify:search:` adresini açar, ilk sonucun yeşil oynat düğmesini görüntüden bulup tıklar ve pencere başlığından gerçekten çaldığını doğrular. Başlamadıysa hata olarak söyler. Gerçek Spotify'da son sürümle iki denemenin ikisi çaldı (4,3 ve 7,6 sn), kullanıcı da duydu. "Ara" yalnızca sonuçları açar. Uygulama yoksa web araması açılır.
+- Çalma listesi ve albüm kendiliğinden başlatılmaz, çünkü "KAOS" aramasında ilk sonuç liste değil aynı adlı bir şarkı. Sonuçlar açılır, seçim kullanıcıda.
+- "Geri dönüşüm kutusunu aç" ve silmeden sonra "Aç" kutuyu açar (`openBin`).
+- Hafıza: model istek cümlelerinden "Mesleğim: oluşturduğun" gibi kayıtlar çıkarıyordu. Meslek, araç, ilgi, proje ve hedef artık yalnızca aynı cümle bunu söylüyorsa kaydedilir. Eski yanlış kayıtlar silinmedi.
+- Adlar: hafıza doluyken "Senin adın ne?" 3'te 3 "Adın MERGEN" yanıtını alıyordu. İsim geçen sorulara eklenen kuralla 36 denemede karışma görülmedi.
+- "Spotify'ı kontrol edebiliyor musun" sorusunu `abilities.ts` yanıtlıyor.
+- Bilinen: `CheckApps.cs` "stillOpen/direct" adımı bu değişikliklerden önceki kodla da başarısız.
+
+**Bilgisayar kullanımı araştırması** (kod değiştirilmedi)
+- [ ] Dosya Gezgini okunamıyor: `Assistant.cs` `Controls()` içinde `ControlType` boş olan öğe NullReferenceException veriyor.
+- [ ] `ScreenDesk.tsx` `locate()` modele yalnızca 1200 karakter gönderiyor, Gezgin'de 105 öğenin 43'ü sığıyor. `hermes.rs` 5000 kabul ediyor.
+- [ ] Her ekran planı için Hermes yeniden başlatılıyor, yalnızca içe aktarma 5,25 sn. Planı hazır yerel modele taşı.
+- [ ] Spotify gibi içeriğini Windows'a bildirmeyen pencereler için görüntüden hedef bulma yok. Kurulu Qwen3.5 4B tek geçişte 16 hedefin 13'ünü buldu, ortanca 8,4 sn.
+- [ ] Hedefe kadar gözle, uygula, doğrula döngüsü yok, yalnızca sabit kalıplar tanınıyor.
+
+### 24 Aralık 2026 — Yeni arayüz, doğrudan işlem ve hafıza onarımı
+
+- Arayüz baştan yazıldı (`ui/src/main.tsx`, `ui/src/app.css`, `ui/src/Core.tsx`). Tek bir turkuaz dalga ana ekranda halka, sohbette mesaj kutusunun üst çizgisi, seste konuşma göstergesi. Temalar: Siyah (varsayılan), Grafit, Petrol, Gündüz. Ctrl+K sohbet, araç ve komutları açar. Yazı tipleri çevrimdışı pakette.
+- Kullanıcı kararı: istenen işlem sormadan yapılır. `confirm` ilkesi `direct` (varsayılan) veya `critical`. Onayın yerini Geri Dönüşüm Kutusu, düzenleme yedeği, üzerine yazmama ve "geri al" aldı.
+- Kullanıcının sohbetlerinde görülen hatalar kalıcı test oldu: "Spotify uygulamasini ac", "Open Steam app", "uygulamayi da kapat", "Nereye oluşturdun?". Modelin yapılmamış işi yapılmış gibi anlatması istem, bağlam ve yanıt denetimiyle engelleniyor.
+- Yeni işlemler: site ve arama açma, bilinen klasörler, Windows ayar sayfaları, ses, medya, pencere düzeni, kilit, ekran görüntüsü, uygulamaya yazma. Kapatma ve yeniden başlatma bilerek yok.
+- "Neler yapabiliyorsun?" sorusunu model yanıtlamıyor. `ui/src/abilities.ts` gerçek özellikleri ve o anki izinleri anlatıyor, konu bazında da soruluyor ("dosyalarla neler yapabiliyorsun?"). Yanıttaki örnek cümlelerin gerçekten çalıştığı `test-intent.mjs` içinde denetleniyor. Yeni özellik eklenince bu dosya da güncellenmeli.
+- İlk açılışta `history.sqlite3` için `history.backup.sqlite3` yedeği alınır ve yanlış gizlenen turlar geri getirilir.
+- Doğrulama (Linux): Rust, fmt, clippy, tsc, `test-intent.mjs`, `test-actions.mjs`, `test-desktop.mjs` (model gerektiren bölümler hariç), `test-voice.mjs`, `test.mjs` geçti. Windows'ta, gerçek modelle ve gerçek uygulamalarla **henüz denenmedi**.
+- Ana model bir kez yüklenemezse eski modellere geçiliyordu ve yeniden başlatılana kadar öyle kalıyordu. Artık 10 dakika sonra tekrar deneniyor.
 
 ### 22 Aralık 2026 — Kod incelemesi sonrası yol haritası
 
@@ -28,30 +56,55 @@ Defterdeki sıra aynı. İncelemede sohbeti, hafızayı ve görevleri bozan hata
 - Bitti sayılır: örnek setin tamamı geçer, internet kapalıyken "Fotosentez nedir?" yanıtlanır, web yanıtından sonra "bunu kısalt" önceki yanıtı kısaltır.
 
 **Paket 2 — Hafızaya güven**
-- [ ] 2.1 **[D]** "Bunu sakın kaydetmeyin" kaydediliyor. Gizlilik hatası, bu paketin ilk işi. Tersine, "Dosyayı kaydetme işlemi nasıl yapılır?" kaydedilmiyor ve hafızasız yanıtlanıyor. `auto_memory.rs` `off_the_record`
-- [ ] 2.2 **[D]** "Adım adım." kullanıcının adını "adım" olarak değiştiriyor. "Artık Docker da kullanıyorum" eski araçları silebiliyor. Ad değişikliğinde onay iste, "da/de" ekini ekleme say. `auto_memory.rs` `direct`, `reconcile`
-- [ ] 2.3 **[D]** Bir hafıza kaydı değişince eski değeri içeren bütün sohbet turları kalıcı gizleniyor. "Go" aracını silmek "Where should we go" turunu da gizledi. Yalnızca kanıt turlarını gizle, geri alınabilir yap. `history.rs` `retire`
-- [ ] 2.4 **[O]** Tek bir kayıt hatası, işçi yeniden başlayana kadar sohbeti ve geçmişi kapatıyor. Yeniden aç, kaydedilmeyen turu koru. `saved_chats.rs` `save_with_metrics`
-- [ ] 2.5 **[O]** Geçici model hatası bekleyen hafıza işini siliyor. Yalnızca bozuk yanıtta sil, diğer hatalarda sınırlı sayıda tekrar dene. `saved_chats.rs` `analyze`
-- [ ] 2.6 **[D]** Geçmiş bütçesi 1504 birim ve istem bayt olarak sayıldığı için Türkçe metin fazla yer tutuyor. Denemede 1–3 eski tur kaldı. Gerçek belirteç sayısıyla ayarla, 4 GB VRAM üzerinde 4096 bağlamı ölç. `ollama_engine.rs`
+- [x] 2.1 **[D]** "Bunu sakın kaydetmeyin" kaydediliyor. Gizlilik hatası, bu paketin ilk işi. Tersine, "Dosyayı kaydetme işlemi nasıl yapılır?" kaydedilmiyor ve hafızasız yanıtlanıyor. `auto_memory.rs` `off_the_record`
+  - Uygulandı (23 Aralık 2026): sabit cümle listesi yerine dilbilgisi kuralları, `crates/mergen-core/src/opt_out.rs`. 305 örnek cümle `tests/opt_out.json` içinde kalıcı test. Kurallar yazılırken görülmemiş 60 gizlilik cümlesinde eski kurallar 24, yenileri 48 doğru buldu. Eksikler giderilince başka 30 cümlede 28 doğru. Belirsiz cümlede gizlilik seçiliyor.
+  - Model saklama konusunda yanlış söz veriyordu ("bunu sakladım", "hiçbir mesajı kaydetmiyorum"). Gizlilik isteği artık modele gitmeden metinden ayrılıyor, yalın isteğe sabit ve doğru yanıt veriliyor. Tek cümleye karışan istekler hâlâ modele gidiyor.
+  - Gerçek işçiyle doğrulandı: gizli mesaj diskteki hiçbir sohbet dosyasında yok.
+  - Kullanıcı kararı: eski mesajı sohbetten silme özelliği eklenmeyecek. Bu ihtiyaç için gizli sohbet var.
+- [x] 2.2 **[D]** "Adım adım." kullanıcının adını "adım" olarak değiştiriyor. "Artık Docker da kullanıyorum" eski araçları silebiliyor. Ad değişikliğinde onay iste, "da/de" ekini ekleme say. `auto_memory.rs` `direct`, `reconcile`
+  - Uygulandı (23 Aralık 2026): "adım adım", "adım sayar" gibi sözler ad sayılmıyor. Kayıtlı ad ancak kullanıcı onaylarsa değişiyor. "Adım Ece değil, Deniz" gibi açık düzeltmeler soru sormuyor. Arka plandaki hafıza çıkarımı, açık bir düzeltme yoksa kayıtlı adı değiştiremiyor.
+  - Yeni araç artık her zaman ekleniyor. Eski araç yalnızca kullanıcı söylerse çıkıyor: "Rust yerine Go", "artık sadece Go", "Python'ı bıraktım".
+  - Gerçek modelle bilgisayarda denendi: 8 mesajlık konuşmada kayıtlar her adımda doğru.
+- [x] 2.3 **[D]** Bir hafıza kaydı değişince eski değeri içeren bütün sohbet turları kalıcı gizleniyor. "Go" aracını silmek "Where should we go" turunu da gizledi. Yalnızca kanıt turlarını gizle, geri alınabilir yap. `history.rs` `retire`
+- [x] 2.4 **[O]** Tek bir kayıt hatası, işçi yeniden başlayana kadar sohbeti ve geçmişi kapatıyor. Yeniden aç, kaydedilmeyen turu koru. `saved_chats.rs` `save_with_metrics`
+- [x] 2.5 **[O]** Geçici model hatası bekleyen hafıza işini siliyor. Yalnızca bozuk yanıtta sil, diğer hatalarda sınırlı sayıda tekrar dene. `saved_chats.rs` `analyze`
+- [x] 2.6 **[D]** Geçmiş bütçesi 1504 birim ve istem bayt olarak sayıldığı için Türkçe metin fazla yer tutuyor. Denemede 1–3 eski tur kaldı. Gerçek belirteç sayısıyla ayarla, 4 GB VRAM üzerinde 4096 bağlamı ölç. `ollama_engine.rs`
 - Bitti sayılır: yukarıdaki cümleler kalıcı test olur. Mevcut veritabanı önce yedeklenir, yanlış gizlenen turlar için bir kurtarma yolu bulunur.
 
 **Model denemesi** (Paket 1 ve 2'den sonra)
 
 Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmeyecek. Web yalnızca doğruluğu artıran bilgi kaynağıdır, yanıtı her zaman yerel model yazar.
-- [ ] M.1 Qwen3.5 4B'yi şimdiki modellerle 30–40 Türkçe ve İngilizce soruda karşılaştır. Kalite, ilk yanıt süresi, hız ve VRAM ölç. İndirme yaklaşık 3–4 GB, başlamadan kullanıcıya haber ver.
-- [ ] M.2 Aynı model hızlı sohbet, düşünme ve görsel işlerini tek başına yapabiliyorsa üç model yerine onu kullan. Model değiştirme beklemesi azalır.
+- [x] M.1 Qwen3.5 4B'yi şimdiki modellerle 30–40 Türkçe ve İngilizce soruda karşılaştır. Kalite, ilk yanıt süresi, hız ve VRAM ölç. İndirme yaklaşık 3–4 GB, başlamadan kullanıcıya haber ver.
+  - Ölçüldü (23 Aralık 2026, RTX 3050 4 GB, 4096 bağlam, `scripts/Test-Models.cmd`). Metinde 78 yanıtın 61'i doğru, şimdiki hızlı modelle eşit. Otomatik puan 64'e 61'di, yanlış geçenler okunarak düzeltildi.
+  - Düşünmede iki model de 8/8, görselde ikisi de 3/4. Tek model üç işi de yapabiliyor.
+  - Hız saniyede 45,7'ye 52,8 birim, ilk yazı 0,28'e 0,11 saniye. VRAM 2750'ye 3010 MiB. 33 katmanın hepsi GPU'da, görsel parçası RAM'de.
+  - İki model de Türkiye tarihi ve coğrafyasında güvenle yanlış yanıt veriyor. Bilgi sorularında web şart.
+  - İlk ölçümdeki "C++" hatası testin profil etiketlerinden geliyordu, geri alındı. Test artık istemleri doğrudan Rust kaynağından okuyor.
+  - İkinci ve üçüncü tur (`--focus`), ayarlanan ve daha önce görülmemiş sorular birlikte: kullanıcı hakkında sorular 24/46'dan 45/46'ya, toplam 105/138'den 122/138'e çıktı. Uydurma bilgiyi reddetme 35/36 ile aynı kaldı. Takip soruları 33/36'dan 28/36'ya düştü, özellikle "kısalt ve çevir" istekleri zayıf.
+  - Yeni istem şimdiki hızlı modelde görülmemiş sorularda işe yaramadı, bu yüzden yalnızca Qwen3.5 ile kullanılıyor.
+- [x] M.2 Aynı model hızlı sohbet, düşünme ve görsel işlerini tek başına yapabiliyorsa üç model yerine onu kullan. Model değiştirme beklemesi azalır.
+  - Uygulandı (23 Aralık 2026): `qwen-main` kayıtlıysa sohbet, düşünme ve görsel tek yüklemeyle çalışıyor. Yüklenemezse eski üç modele dönülüyor. Görsel kodlayıcı RAM'de, 33 katmanın hepsi GPU'da.
+  - `python/check_main_model.py` gerçek modelle geçti. Hazır modelde kısa yanıt 0,4–0,6 saniye, ilk görsel yanıt 12 saniye, düşünme sorusu 45 saniye. Düşünme sınırı dolarsa aynı model doğrudan yanıt veriyor.
+  - Aynı gün düzeltildi: Qwen3'ün yönlendirme istemi Qwen3.5'te 30 sıradan sorunun 28'ini zor sayıyordu, her biri 20–45 saniye sürüyordu. Yeni istem 45 örneğin tamamında doğru, `python/bench_routing.py`.
+  - İlk istem öneri isteklerinin 28'de 15'ini geri çeviriyordu. Yeni istem 28/28. Karşılığında uydurma bilgiyi reddetme 35/36'dan 30/36'ya indi, bu sorular web'e gitmeli.
+  - Düşünme 1.400 birimde kesiliyor ve model yarım kalan düşünceden devam ediyor. Önceden düşünce atılıp tahmin yürütülüyordu.
+  - "Kısalt ve İngilizceye çevir" istekleri: istenen dil artık koddan belirleniyor (`crates/mergen-core/src/reply_language.rs`) ve önceki yanıt isteğin yanına yeniden yazılıyor. 23 istek, ikişer deneme: yanlış dil veya yanlış metin 46'da 7'den 0'a indi. Otomatik puan 30/46'dan 34/46'ya çıktı. Kalan hatalar sözcük seçimi: "mırlamak" ve "maya" başka dillere bazen yanlış çevriliyor. Çok uzun yanıtlarda metin yeniden yazılmıyor.
+  - Hafızadaki araç kaydı modele "Kullanıcının araçları" diye gidiyordu, "Hangi programlama dilini kullanıyorum?" sorusu bazen yanıtsız kalıyordu. Kaydın adı netleştirildi, gerçek modelde 6 denemenin 6'sı doğru.
+  - Hermes, ses ve gerçek web bilgisayarda denendi (23 Aralık 2026, `python/check_live.py`, `python/check_speech.py`). Hermes 10 istekte 10 doğru plan yaptı, dosya silme, disk biçimlendirme ve şifre gösterme isteklerinde adım üretmedi.
+  - Web'de model, birbirini tutmayan site parçalarından yanlış dolar kuru çıkardı ve bazı Türkçe sorulara İngilizce yanıt verdi. Kur artık Merkez Bankası'ndan, hava Open-Meteo'dan, yazılım sürümleri endoflife.date'ten doğrudan alınıyor. Merkez Bankası'nın sitesi 3,4–9,5 saniyede yanıt verdiği için yavaş kalırsa Avrupa Merkez Bankası kuru kullanılıyor. Kaynağa ulaşılamazsa tahmin yürütülmüyor.
+  - Kalan: düşünme süresi (yaklaşık 30 saniye), son maç sonucu ve yürürlükteki asgari ücret gibi sorular, MERGEN.exe ile kullanıcı denemesi.
 - [ ] M.3 İsteğe bağlı: 9B modeli yalnızca elle seçilen "derin yanıt" için dene. 4 GB VRAM'e sığmaz, bir kısmı RAM'de çalışır. Ana model olmayacak.
 - Bitti sayılır: ölçümler buraya yazılır. Yeni model kalitede kazanır ve sesli sohbeti yavaşlatmazsa geçilir, yoksa şimdiki model kalır.
 
 **Paket 3 — Süreç ve protokol** (11'in ön koşulu)
-- [ ] 3.1 **[O]** Durdur, Esc ve sesle araya girme tüm işçiyi kapatıyor, model yeniden yükleniyor. Önceki ölçümlerde ilk yükleme 10,75 ve 31,14 saniye. İstek bazında iptal ekle, süreç sonlandırmayı acil durdurmaya bırak. `chat.ts`, `MainWindow.cs` `StopWorker`
+- [x] 3.1 **[O]** Durdur, Esc ve sesle araya girme tüm işçiyi kapatıyor, model yeniden yükleniyor. Önceki ölçümlerde ilk yükleme 10,75 ve 31,14 saniye. İstek bazında iptal ekle, süreç sonlandırmayı acil durdurmaya bırak. `chat.ts`, `MainWindow.cs` `StopWorker`
+  - Uygulandı (23 Aralık 2026): Durdur ve sesle araya girme yalnızca o isteği kesiyor, model yüklü kalıyor. Sesle kesince o ana kadar söylenen yanıt kaydediliyor. Bilgisayarda ölçüldü: iptal 0,02 saniye, sonraki sorunun ilk sözcüğü 0,64 saniye. 5 saniyede durmazsa işçi eskisi gibi kapatılıyor. 20 ardışık iptal denenmedi.
 - [ ] 3.2 **[D, sahte bağlantıyla]** Mesajlarda istek kimliği yok. İptal anında geç gelen yanıt sonraki isteğe yazılabiliyor. Aynı eksik anlamsal arama işçisinde de var. JS, C#, Rust ve Python'da `id` kullan. `chat.ts`, `recall.rs`
 - [ ] 3.3 **[O]** Belge, OCR ve web yardımcılarında genel süre sınırı yok. Takılan yardımcı uygulamayı meşgul bırakır. `desktop/media.rs` `process`, `documents.rs`
 - [ ] 3.4 **[O]** Tek kopya denetimi yok. İkinci açılış aynı profili ve veritabanını kullanır. Var olan pencereyi öne getir. `Program.cs`
 - [ ] 3.5 **[O]** Ctrl+Shift+X her uygulamadan alınıyor. VS Code'da Uzantılar yerine MERGEN'i durdurur. Kısayolu ayarlanabilir yap, kayıt başarısızsa bildir. `MainWindow.cs`
 - [ ] 3.6 **[O]** WebView2 çökmesi ele alınmıyor (`ProcessFailed`). **[?]** F5 ile yenileme gizli sohbeti düşürebilir. `MainWindow.cs`
-- [ ] 3.7 **[O]** Anlamsal arama işçisinin komut satırı 30.370 karakter, Windows sınırı 32.767. Kaynağı stdin ile gönder. `recall.rs`
+- [x] 3.7 **[O]** Anlamsal arama işçisinin komut satırı 30.370 karakter, Windows sınırı 32.767. Kaynağı stdin ile gönder. `recall.rs`
 - [ ] 3.8 `desktop_worker` programını `examples/` altından asıl bir binary hedefine taşı. `build.py`, testler ve README yollarını güncelle.
 - Bitti sayılır: iptalden sonraki yanıt model yüklenmeden başlar, geç yanıt atılır, 20 ardışık iptalde sohbet karışmaz.
 
@@ -60,9 +113,17 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 - [ ] 4.2 **[D]** Türkçe Excel'den gelebilen cp1254 ve UTF-16 CSV/TXT dosyaları reddediliyor. `documents.py`
 - [ ] 4.3 **[D]** "YILLIK İZİN" ile "yıllık izin" eşleşmiyor. Web araması düzeltildi, belge analizi kaldı. `full_document.py`
 - [ ] 4.4 **[D]** Karşılaştırma aynı değeri bazen farklı gösteriyor. Parçalara bölmeden önce karşılaştır. `compare_documents.py`
-- [ ] 4.5 **[D]** "yaz" var olan dosyanın içeriğini değiştiriyor, onay ekranı kaybolacak metni göstermiyor. Fark göster ve yedek al. "ekle" yeni satırdan başlasın. `chat.ts`, `desktop/windows.rs`
-- [ ] 4.6 **[O]** Sesli sohbette 25 saniye içinde aynı sözü tekrarlamak yankı sayılıyor. Öksürük veya klavye sesi düşünme aşamasında yanıtı kesebiliyor. `LiveVoice.tsx`
-- [ ] 4.7 **[O]** Her belge sorusu ve dikte modeli baştan yüklüyor. Boşta kapanan tek bir medya işçisi kullan. `desktop/media.rs`
+- [x] 4.5 **[D]** "yaz" var olan dosyanın içeriğini değiştiriyor, onay ekranı kaybolacak metni göstermiyor. Fark göster ve yedek al. "ekle" yeni satırdan başlasın. `chat.ts`, `desktop/windows.rs`
+- [x] 4.6 **[O]** Sesli sohbette 25 saniye içinde aynı sözü tekrarlamak yankı sayılıyor. Öksürük veya klavye sesi düşünme aşamasında yanıtı kesebiliyor. `LiveVoice.tsx`
+  - Uygulandı (23 Aralık 2026): sesli sohbet baştan yazıldı (`python/speech.py`, `ui/src/LiveVoice.tsx`). Yankı, o an söylenen metinle karşılaştırılıp eleniyor. Tek darbe veya tıkırtı yanıtı kesmiyor.
+  - Ses: Supertonic 3, yerel, Türkçe ve İngilizce. Üç erkek ses var, varsayılan "Derin". Ayarlar → Mikrofon'dan değişiyor. Yanıt yazılırken konuşmaya başlıyor.
+  - Tanıma: Türkçe için ufakzeka-kulak, İngilizce için Nemotron 3.5. Whisper artık kullanılmıyor.
+  - 40 gerçek Türkçe ve 20 gerçek İngilizce kayıtta yanlış sözcük oranı: Türkçe 32,4'ten 14,3'e, İngilizce yaklaşık 50'den 6,8'e indi (yüzde). Cümle başına tanıma 5,8 saniyeden 1 saniyenin altına indi.
+  - Uçtan uca, kayıtlı sesle: son sözcükten sesli yanıta 2,2–3,7 saniye, araya girince susma 0,5–0,6 saniye.
+  - Dikte artık konuşurken yazıyor, durdurunca 0,14 saniyede bitiyor, 10 dakikaya kadar sürüyor.
+  - Bluetooth kulaklık varsayılansa ve başka mikrofon varsa o mikrofon kullanılıyor, kulaklığın sesi bozulmuyor.
+  - Kalan: kullanıcının kendi sesi ve mikrofonuyla deneme.
+- [ ] 4.7 **[O]** (Dikte ve ses bitti: ayrı ses işçisi 5 dakika boşta kalınca kapanıyor. Belge soruları kaldı.) Her belge sorusu ve dikte modeli baştan yüklüyor. Boşta kapanan tek bir medya işçisi kullan. `desktop/media.rs`
 - [ ] Fiziksel mikrofon, hoparlör yankısı ve gerçek ağda AFAD doğrulaması.
 
 **Paket 5 — Kurulum ve otomatik test**
@@ -100,7 +161,7 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 - [ ] Belirli bir işleme bağlı, süreli ve tek kullanımlık uzaktan onay. Kapatma ve silme gibi işlemler ilk sürümde yalnızca bilgisayardan onaylanır.
 
 **12. Proaktif asistan** (Paket 1 ve 2 bitmeden başlama, öneriler yanlış hafızaya dayanır)
-- [ ] 12.1 Sabah özeti. Görevler, hava, seçilen haber konuları. Yalnızca okuma. Hava için yapılandırılmış bir kaynak gerekir, şu an yok.
+- [ ] 12.1 Sabah özeti. Görevler, hava, seçilen haber konuları. Yalnızca okuma. Hava kaynağı hazır (Open-Meteo).
 - [ ] 12.2 Tetikleyiciler. İzlenen klasöre yeni belge, AFAD kaydı, uzun işin bitişi. Her biri ayrı izinle, varsayılan kapalı.
 - [ ] 12.3 Hafızadaki hedef ve alışkanlıklardan öneri. Önerinin nedeni gösterilir, reddedilen öneri azalır, günlük üst sınır bulunur.
 - [ ] 12.4 Takvim ve e-posta. Önce salt okunur.

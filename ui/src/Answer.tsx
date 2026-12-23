@@ -1,5 +1,6 @@
-import {speechParts,speechText} from './speechText'
-import {copyText,rpc} from './chat'
+import {Sentences,languageOf} from './speechText'
+import {Talker} from './talker'
+import {copyText} from './chat'
 import {useEffect,useRef,useState} from 'react'
 import {Check,Copy,Volume2,VolumeX} from 'lucide-react'
 import type {Language} from './languages'
@@ -72,7 +73,7 @@ export function ReadAloud({language,answer}:{language:Language,answer:string}){
   const [failed,warn]=useState(false)
   const cancel=useRef<()=>void>(()=>{})
   const tr=language==='tr'
-  const lang=/[çğıİöşü]|\b(ve|bir|bu|ile|ben|olan|merhaba|ancak|bugun|kadar)\b/i.test(answer)?'tr':/\b(the|is|are|you|your|this|hello)\b/i.test(answer)?'en':language
+  const lang=languageOf(answer,language)
   const title=tr?(speaking?'Okumayı durdur':'Sesli oku'):(speaking?'Stop reading':'Read aloud')
   useEffect(()=>{
     const stop=()=>cancel.current()
@@ -85,28 +86,18 @@ export function ReadAloud({language,answer}:{language:Language,answer:string}){
   async function read(){
     if(speaking){cancel.current();return}
     window.dispatchEvent(new Event('mergen-quiet'))
-    const ctx=new AudioContext()
-    let stopped=false,finish:(()=>void)|undefined
+    const talker=new Talker()
+    let stopped=false
     const stop=cancel.current=()=>{
       if(stopped)return
-      stopped=true;finish?.();void ctx.close();set(false)
+      stopped=true;talker.close();set(false)
     }
     set(true);warn(false)
-    try{
-      await ctx.resume()
-      for(const text of speechParts(speechText(answer,lang))){
-        if(stopped)break
-        const response=await rpc<{audio:string}>({op:'speak',lang,text})
-        if(stopped)break
-        const bytes=Uint8Array.from(atob(response.audio),c=>c.charCodeAt(0))
-        const buffer=await ctx.decodeAudioData(bytes.buffer)
-        if(stopped)break
-        const player=ctx.createBufferSource()
-        player.buffer=buffer;player.connect(ctx.destination)
-        await new Promise<void>(done=>{finish=done;player.onended=()=>done();player.start()})
-      }
-    }catch{if(!stopped)warn(true)}
-    finally{stop()}
+    talker.begin()
+    for(const text of new Sentences(lang).take(answer,true))talker.say(text,languageOf(text,lang))
+    await talker.end()
+    if(!stopped&&talker.failed)warn(true)
+    stop()
   }
   return <><button title={title} aria-label={title} onClick={()=>void read()}>{speaking?<VolumeX/>:<Volume2/>}</button>
     {failed&&<small>{tr?'Ses üretilemedi.':'Speech unavailable.'}</small>}</>

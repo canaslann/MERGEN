@@ -1,8 +1,10 @@
 use crate::recall::{self, Worker};
 use crate::session_input::Command;
 use mergen_core::{
-    history::{History, Memory, MEMORY_LIMIT},
+    estimate_tokens,
+    history::{History, Memory, Turn, MEMORY_LIMIT},
     lifecycle::{self, Action},
+    memory_commands::{self, Kind, Request},
     model_manager::ModelManager,
     ollama_engine::{Conversation, IdleTask},
 };
@@ -23,6 +25,8 @@ pub struct Chats {
     worker: Option<Worker>,
     search_ms: Option<u128>,
     pub(crate) choice: Option<Action>,
+    /// Something was learned between two messages.
+    learned: bool,
 }
 
 pub struct Context {
@@ -98,11 +102,12 @@ fn analyze(
         if idle.interrupted() {
             break;
         }
-        // Discard malformed replies without blocking every later job.
+        // Discard malformed replies without blocking every later job. Any
+        // other error says nothing about the message, so try again later.
         let facts = match result {
             Ok(facts) => facts,
             Err(error) => {
-                db.complete(turn).map_err(io::Error::other)?;
+                settle(db, turn, &error)?;
                 return Err(error);
             }
         };
@@ -136,6 +141,48 @@ fn analyze(
         db.complete(turn).map_err(io::Error::other)?;
     }
     Ok(())
+}
+
+fn settle(db: &mut History, turn: i64, error: &io::Error) -> io::Result<()> {
+    if error.kind() == io::ErrorKind::InvalidData {
+        db.complete(turn)
+    } else {
+        db.postpone(turn)
+    }
+    .map_err(io::Error::other)
+}
+
+/// Earlier exchanges that answer a question about the conversation itself.
+fn look_back(db: &History, look: &recall::Lookback) -> io::Result<(String, Option<i64>)> {
+    let limit = if look.topic.is_empty() { 6 } else { 4 };
+    let found = db
+        .earlier(look.days, limit, |prompt, answer| {
+            look.matches(prompt, answer)
+        })
+        .map_err(io::Error::other)?;
+    let mut text = String::new();
+    for e in &found {
+        let line = format!(
+            "[{}] {}: \"{}\" {}: \"{}\"\n",
+            e.when,
+            if e.action {
+                "Computer action requested"
+            } else {
+                "User asked or said"
+            },
+            recall::shorten(&e.prompt, 90),
+            if e.action { "Result" } else { "Your reply" },
+            recall::shorten(&e.answer, 110)
+        );
+        if text.len() + line.len() > 1000 {
+            break;
+        }
+        text.push_str(&line);
+    }
+    if text.is_empty() {
+        text.push_str("No saved message matches. Tell the user so.\n");
+    }
+    Ok((text, found.first().map(|e| e.chat)))
 }
 
 fn memory_status(db: &History) -> io::Result<()> {
@@ -260,6 +307,7 @@ impl Chats {
             worker,
             search_ms: None,
             choice: None,
+            learned: false,
         })
     }
 
@@ -306,7 +354,8 @@ impl Chats {
         let Some(db) = &mut self.store else {
             return crate::session_input::read_line(line);
         };
-        if db.pending().map_err(io::Error::other)?.is_none() {
+        // A busy database must not end the session. Look again next time.
+        if !matches!(db.pending(), Ok(Some(_))) {
             return crate::session_input::read_line(line);
         }
         let idle = IdleTask::default();
@@ -331,7 +380,10 @@ impl Chats {
             eprintln!("Arka planda hafıza işlemi tamamlanamadı. {err}");
         }
         if !changed.is_empty() {
-            restore_current(db, session)?;
+            self.learned = true;
+            if let Err(err) = restore_current(db, session) {
+                eprintln!("Sohbet bağlamı yenilenemedi. {err}");
+            }
             if !matches!(
                 crate::session_input::parse(line.trim()),
                 Some(Command::Private | Command::Exit)
@@ -397,14 +449,34 @@ impl Chats {
         let Some(db) = self.store.as_ref().filter(|_| retain) else {
             return Ok(empty);
         };
+        if let Some(reply) = lifecycle::kept_name(text, choice.as_ref()) {
+            return Ok(Context {
+                local: Some(reply),
+                ..empty
+            });
+        }
         let mut memories = db.memories().map_err(io::Error::other)?;
         let action = if db.automatic_enabled().map_err(io::Error::other)? {
             lifecycle::plan(text, &memories, choice.as_ref())
         } else {
             Action::Skip
         };
-        if let Action::Clarify { old, new, english } = &action {
-            let question = if *english {
+        if let Action::Clarify {
+            label,
+            old,
+            new,
+            english,
+        } = &action
+        {
+            let question = if *label == "Adım" {
+                if *english {
+                    format!("I know you as {old}. Should I call you {new} from now on?")
+                } else {
+                    format!(
+                        "Seni {old} olarak tanıyorum. Bundan sonra adın {new} olarak mı kalsın?"
+                    )
+                }
+            } else if *english {
                 format!("Does {new} replace {old}, or are you working on both?")
             } else {
                 format!("{new}, {old} projesinin yerini mi alıyor, yoksa ikisi de devam mı ediyor?")
@@ -421,16 +493,21 @@ impl Chats {
         if let Action::Inactivate(label, _) = &action {
             memories.retain(|m| !m.matches(label));
         }
-        let budget = 1504usize.saturating_sub(text.len() + 190).min(512);
+        let length = estimate_tokens(text);
+        let budget = 1504usize.saturating_sub(length + 190).min(512);
         let large = memories
             .iter()
             .map(|m| m.profile_label().len() + m.value.len() + 5)
             .sum::<usize>()
             > budget;
         let active = db.active();
+        let found = recall::lookback(text)
+            .map(|look| look_back(db, &look))
+            .transpose()?;
         let summary = recall::summary_requested(text);
         let explicit = recall::archive_question(text);
         let archive = matches!(action, Action::Skip | Action::Analyze)
+            && found.is_none()
             && text.len() < 900
             && (summary || explicit || recall::may_recall(text));
         let mut result = Value::Null;
@@ -446,15 +523,18 @@ impl Chats {
         let mut excerpt = String::new();
         let mut source = None;
         let space = 1504usize
-            .saturating_sub(text.len() + 360)
+            .saturating_sub(length + 360)
             .min(if summary { 700 } else { 380 });
+        if let Some(found) = found {
+            (excerpt, source) = found;
+        }
         if let Some(hits) = result["hits"].as_array() {
             for hit in hits {
                 if let Some(part) = hit["text"].as_str() {
-                    let role = if hit["role"] == 0 {
-                        "User"
-                    } else {
-                        "Assistant"
+                    let role = match hit["role"].as_i64() {
+                        Some(0) => "User",
+                        Some(2) => "Action by the app",
+                        _ => "Assistant",
                     };
                     let limit = if summary { 125 } else { space };
                     let part = part.replace("<|", "< |");
@@ -480,7 +560,11 @@ impl Chats {
                             quoted.push_str(word);
                         }
                     }
-                    let piece = format!("{role}: {quoted}\n");
+                    let mut piece = format!("{role}: {quoted}\n");
+                    // A web question means little without its answer.
+                    if let Some(reply) = hit["reply"].as_str() {
+                        piece.push_str(&format!("Assistant: {}\n", recall::shorten(reply, 140)));
+                    }
                     if piece.len() + excerpt.len() <= space + 16 {
                         excerpt.push_str(&piece);
                         source = hit["chat"].as_i64();
@@ -491,7 +575,7 @@ impl Chats {
         let available = if excerpt.is_empty() {
             budget
         } else {
-            budget.min(1504usize.saturating_sub(text.len() + excerpt.len() + 360))
+            budget.min(1504usize.saturating_sub(length + estimate_tokens(&excerpt) + 360))
         };
         Ok(Context {
             memories: recall::select(memories, &result["profile"], available),
@@ -542,11 +626,13 @@ impl Chats {
             let turn = session
                 .last_turn()
                 .ok_or_else(|| io::Error::other("Yanıt bulunamadı."))?;
+            let prompt = turn.prompt.clone();
             if let Err(error) = db.append_chat(turn, matches!(action, Action::Analyze), metrics) {
-                eprintln!("Son tur kaydedilemedi. Boş bir gizli sohbete geçildi. {error}");
-                self.store = None;
-                self.worker = None;
-                session.clear();
+                // The chat stays open. History keeps the turn and saves it
+                // together with the next one.
+                eprintln!(
+                    "Son tur henüz kaydedilemedi, sonraki mesajla yeniden denenecek. {error}"
+                );
             } else {
                 if let Some(worker) = &mut self.worker {
                     if worker.index().is_err() {
@@ -570,11 +656,119 @@ impl Chats {
                         restore_current(db, session)?;
                         println!("  Bilgi pasife alındı · {label}");
                     }
+                    // Plain statements need no model. The queued analysis
+                    // still looks for the rest.
+                    Action::Analyze => {
+                        let mut learned = false;
+                        for (label, value) in mergen_core::plain_facts(&prompt) {
+                            match db.learn_from_last(label, &value) {
+                                Ok(new) => learned |= new,
+                                Err(err) => eprintln!("“{label}” kaydedilemedi. {err}"),
+                            }
+                        }
+                        if learned {
+                            restore_current(db, session)?;
+                            println!("  Hafıza güncellendi");
+                        }
+                    }
                     _ => (),
                 }
             }
         }
         Ok(())
+    }
+
+    #[allow(dead_code)] // Used by the desktop worker only.
+    /// True once after entries changed in the background.
+    pub fn take_learned(&mut self) -> bool {
+        std::mem::take(&mut self.learned)
+    }
+
+    #[allow(dead_code)] // Used by the desktop worker only.
+    /// Turns that still wait for the disk.
+    pub fn unsaved(&self) -> usize {
+        self.store.as_ref().map_or(0, History::unsaved)
+    }
+
+    /// Carry out a sentence such as "projemi unut" and keep it in the chat.
+    /// None when the model should answer instead.
+    pub fn memory_turn(
+        &mut self,
+        id: Option<i64>,
+        prompt: &str,
+        request: &Request,
+    ) -> io::Result<Option<(String, Value)>> {
+        self.choice = None;
+        let start = std::time::Instant::now();
+        let db = self
+            .store
+            .as_mut()
+            .ok_or_else(|| io::Error::other("history"))?;
+        match id {
+            Some(id) => {
+                db.select(id)
+                    .map_err(io::Error::other)?
+                    .ok_or_else(|| io::Error::other("history"))?;
+            }
+            None => db.new_chat().map_err(io::Error::other)?,
+        }
+        let Some(reply) = memory_commands::execute(db, request)? else {
+            return Ok(None);
+        };
+        let kind = match request.kind {
+            Kind::Save(_) => "save",
+            Kind::Forget(_) | Kind::ForgetAll { .. } => "forget",
+            Kind::List => "list",
+        };
+        let mut meta = json!({"model":"qwen-fast","memory":kind,"changed":reply.changed,
+            "unsaved":reply.unsaved,"tokens":0,"ms":start.elapsed().as_millis(),"first":0,"context":0});
+        if !reply.unsaved {
+            let turn = Turn {
+                prompt: prompt.into(),
+                answer: reply.text.clone(),
+                tokens: 0,
+            };
+            // A stated fact is ordinary conversation. Lists and removals would
+            // bring old values back through recall, so they are kept apart.
+            let saved = if kind == "save" {
+                db.append_chat(&turn, false, Some(&meta.to_string()))
+            } else {
+                db.append_document(&turn, &meta.to_string(), &[])
+            };
+            match saved {
+                Ok(_) => {
+                    for label in &reply.labels {
+                        db.cite_last(label).map_err(io::Error::other)?;
+                    }
+                }
+                Err(error) => eprintln!("Son tur henüz kaydedilemedi. {error}"),
+            }
+            if let Some(worker) = &mut self.worker {
+                let _ = worker.index();
+            }
+        }
+        meta["id"] = json!(self.store.as_ref().and_then(History::active));
+        Ok(Some((reply.text, meta)))
+    }
+
+    /// The same for the command line, where the live context has to follow.
+    pub fn answer_memory(
+        &mut self,
+        session: &mut Conversation<'_>,
+        prompt: &str,
+        request: &Request,
+    ) -> io::Result<Option<String>> {
+        let Some(db) = &self.store else {
+            return Ok(Some(memory_commands::private_reply(request)));
+        };
+        let active = db.active();
+        let Some((text, _)) = self.memory_turn(active, prompt, request)? else {
+            return Ok(None);
+        };
+        if let Some(db) = &mut self.store {
+            restore_current(db, session)?;
+        }
+        Ok(Some(text))
     }
 
     // True means the active conversation changed, so timing data must reset.
@@ -695,5 +889,114 @@ impl Chats {
             _ => unreachable!("command already handled"),
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chats() -> Chats {
+        Chats {
+            path: PathBuf::from(":memory:"),
+            store: Some(History::open(Path::new(":memory:")).unwrap()),
+            worker: None,
+            search_ms: None,
+            choice: None,
+            learned: false,
+        }
+    }
+
+    fn pair(prompt: &str, answer: &str) -> Turn {
+        Turn {
+            prompt: prompt.into(),
+            answer: answer.into(),
+            tokens: 5,
+        }
+    }
+
+    #[test]
+    fn questions_about_earlier_messages_get_the_saved_text() {
+        let mut chats = chats();
+        let db = chats.store.as_mut().unwrap();
+        db.append_document(
+            &pair(
+                "Teleskopu kim buldu",
+                "İlk teleskop 1608'de Hollanda'da yapıldı [1]. Sonra gelişti.",
+            ),
+            r#"{"web":{"items":[]}}"#,
+            &[],
+        )
+        .unwrap();
+        db.append_document(
+            &pair("Notlar klasörü oluştur", "Notlar klasörünü oluşturdum."),
+            r#"{"windows":true}"#,
+            &[],
+        )
+        .unwrap();
+        let context = chats
+            .context("Teleskop hakkında ne konuşmuştuk?", 0, true)
+            .unwrap();
+        let text = context.excerpt.unwrap();
+        assert!(text.contains("Teleskopu kim buldu") && text.contains("1608"));
+        assert!(!text.contains("Sonra gelişti") && !text.contains("Notlar"));
+        assert_eq!(context.source, Some(1));
+        let today = chats
+            .context("Bugün neler konuştuk?", 0, true)
+            .unwrap()
+            .excerpt
+            .unwrap();
+        assert!(today.contains("Computer action requested: \"Notlar klasörü oluştur\""));
+        let none = chats
+            .context("Volkanlar hakkında ne demiştin?", 0, true)
+            .unwrap();
+        assert!(none.excerpt.unwrap().contains("No saved message matches"));
+    }
+
+    #[test]
+    fn memory_sentences_change_the_profile_and_stay_in_their_chat() {
+        let mut chats = chats();
+        let mut ask = |id, text: &str| {
+            let request = memory_commands::parse(text).unwrap();
+            chats.memory_turn(id, text, &request).unwrap().unwrap()
+        };
+        let (_, saved) = ask(None, "Unutma, sınavım 12 Ocak'ta");
+        assert_eq!(
+            (&saved["changed"], &saved["memory"]),
+            (&json!(true), &json!("save"))
+        );
+        let id = saved["id"].as_i64();
+        let (text, listed) = ask(id, "Hafızanda ne var?");
+        assert!(text.contains("sınavım 12 Ocak'ta") && listed["changed"] == false);
+        let (_, secret) = ask(id, "Bunu hatırla: şifrem mavi42");
+        assert_eq!(secret["unsaved"], true);
+        let (_, gone) = ask(id, "sınavımı unut");
+        assert_eq!(gone["changed"], true);
+        let db = chats.store.as_mut().unwrap();
+        assert!(db.memories().unwrap().is_empty());
+        // Neither the statement nor the two commands bring the value back.
+        assert!(db.select(id.unwrap()).unwrap().unwrap().is_empty());
+        let mut transcript = 0;
+        db.transcript(|_, _| transcript += 1).unwrap();
+        assert_eq!(transcript, 3);
+    }
+
+    #[test]
+    fn only_malformed_extractions_drop_their_job() {
+        let mut chats = chats();
+        let db = chats.store.as_mut().unwrap();
+        let queue = |db: &mut History| {
+            db.append_chat(&pair("Bir projem var", "Güzel."), true, None)
+                .unwrap();
+            db.pending().unwrap().unwrap().0
+        };
+        let turn = queue(db);
+        settle(db, turn, &io::ErrorKind::ConnectionRefused.into()).unwrap();
+        // Waiting, not gone.
+        assert!(db.pending().unwrap().is_none());
+        assert!(db.learn_pending(turn, "Projem", "Atlas").unwrap());
+        let turn = queue(db);
+        settle(db, turn, &io::ErrorKind::InvalidData.into()).unwrap();
+        assert!(!db.learn_pending(turn, "Mesleğim", "aşçı").unwrap());
     }
 }

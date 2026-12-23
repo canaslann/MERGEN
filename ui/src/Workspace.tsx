@@ -153,7 +153,7 @@ export function Workspace({page,language,stats}:{page:Page,language:Language,sta
         <span>GPU · {gpu[1]}%<progress max="100" value={Number(gpu[1])||0}/></span>
         <span>VRAM · {gpu[2]} / {gpu[3]} MiB<progress max={Number(gpu[3])||1} value={Number(gpu[2])||0}/></span>
       </div>}
-      <div className="numbers"><span>{t.context}<b>{['qwen-chat','qwen-vision'].includes(models.loaded||'')?'4 096':'2 048'}</b></span><span>{t.reply}<b>{models.loaded==='qwen-chat'?'2 048':'512'}</b></span>
+      <div className="numbers"><span>{t.context}<b>{['qwen-main','qwen-chat','qwen-vision'].includes(models.loaded||'')?'4 096':'2 048'}</b></span><span>{t.reply}<b>{models.loaded==='qwen-main'?'512 / 2 048':models.loaded==='qwen-chat'?'2 048':'512'}</b></span>
         {stats&&<><span>{t.first}<b>{stats.first??0} ms</b></span><span>{t.total}<b>{(stats.ms/1000).toFixed(1)} s</b></span>
         <span>{language==='tr'?'Ortalama hız':'Average speed'}<b>{(stats.tokens*1000/Math.max(stats.ms,1)).toFixed(1)} token/s</b></span></>}</div>
       <small>{t.modelHint}</small>

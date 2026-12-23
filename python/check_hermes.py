@@ -27,33 +27,18 @@ with tempfile.TemporaryDirectory() as home:
                     return line["result"]
 
         state = rpc("models")
-        assert state["preloading"] or state["loaded"] == "qwen-fast"
+        assert state["preloading"] or state["loaded"] in ("qwen-fast", "qwen-main")
         assert rpc("setPermission", tool="hermes", mode="block")["hermes"] == "block"
-        assert rpc("hermesPlan", prompt="test") == "permission"
+        assert rpc("screenPlan", prompt="test", context="1 Button OK") == "permission"
         rpc("setPermission", tool="hermes", mode="allow")
         rpc("setPermission", tool="paused", mode="yes")
-        assert rpc("hermesPlan", prompt="test") == "permission"
+        assert rpc("screenPlan", prompt="test", context="1 Button OK") == "permission"
         rpc("setPermission", tool="paused", mode="no")
         while state["preloading"] and time.monotonic() - start < 150:
             time.sleep(.3)
             state = rpc("models")
         print("Startup", round(time.monotonic()-start, 2), state["loaded"], state["gpu"], flush=True)
-        assert state["loaded"] == "qwen-fast"
-        for prompt, expected in [
-            ("Bilgisayar adımı ve kullanıcı adımı birlikte göster", ["hostname", "whoami"]),
-            ("Masaüstünde Dersler isimli bir klasör oluşturabilir misin?", ["Dersler"])
-        ]:
-            t = time.monotonic()
-            result = rpc("hermesPlan", prompt=prompt, private=True)
-            print("Hermes", round(time.monotonic()-t, 2), result, flush=True)
-            assert [s.get("command", s.get("path")) for s in result["steps"]] == expected
-        assert not (Path(home)/"Dersler").exists()
-        assert rpc(**result["steps"][0])["challenge"]["tool"] == "files"
-        assert rpc("decision", approve=False) == "permission"
-        assert not (Path(home)/"Dersler").exists()
-        assert rpc(**result["steps"][0])["challenge"]["tool"] == "files"
-        rpc("decision", approve=True)
-        assert (Path(home)/"Dersler").is_dir()
+        assert state["loaded"] in ("qwen-fast", "qwen-main")
         for prompt, expected in [
             ("Say hello in one word.", "qwen-fast"),
             ("Find the positive integer x where 3*x + 5 = 26. Answer briefly.", "qwen-chat")

@@ -1,17 +1,17 @@
-import {speechParts,speechText} from './speechText'
 import {useEffect,useRef,useState} from 'react'
-import {AudioLines,Mic,MicOff,PhoneOff,SkipForward,Volume2,VolumeX} from 'lucide-react'
-import {rpc,localTool} from './chat'
-import {encode} from './Attachments'
-import type {Transcript} from './Voice'
+import {Mic,MicOff,PhoneOff,SkipForward,Volume2,VolumeX} from 'lucide-react'
+import {cutAnswer,type Heard} from './chat'
+import {openMicrophone,phoneQuality,type Microphone} from './microphone'
+import {Sentences,languageOf} from './speechText'
+import {Talker} from './talker'
 
-type Props={tr:boolean,id:string,close:()=>void,ask:(question:string)=>Promise<string|undefined>,interrupt:()=>void,activity:{current:{volume:number}}}
+export type Phase=keyof typeof labels
+type Props={phase?:(phase:Phase)=>void,tr:boolean,id:string,close:()=>void,ask:(question:string,progress:(answer:string)=>void)=>Promise<string|undefined>,interrupt:()=>void,activity:{current:{volume:number}}}
 const labels={
-  review:['Doğru duydum mu?','Did I hear that right?'],start:['Bağlanıyor','Connecting'],listen:['Dinliyorum','Listening'],record:['Konuşuyorsun','Hearing you'],
-  decode:['Yazıya dönüştürüyorum','Transcribing'],think:['Düşünüyorum','Thinking'],speak:['Konuşuyorum','Speaking'],
+  review:['Doğru duydum mu?','Did I hear that right?'],start:['Hazırlanıyor','Getting ready'],listen:['Dinliyorum','Listening'],record:['Konuşuyorsun','Hearing you'],
+  think:['Düşünüyorum','Thinking'],speak:['Konuşuyorum','Speaking'],
   error:['Ses oturumu durdu','Voice stopped']
 }
-type Phase=keyof typeof labels
 export function LiveVoice(props:Props){
   const latest=useRef(props)
   latest.current=props
@@ -19,169 +19,148 @@ export function LiveVoice(props:Props){
   const [muted,mute]=useState(false)
   const [quiet,silence]=useState(false)
   const [caption,show]=useState('')
+  const [tip,advise]=useState('')
   const [draft,editDraft]=useState('')
-  const [manual,confirmAll]=useState(()=>{try{return localStorage.getItem('mergen.reviewVoice')==='1'}catch{return true}})
+  const [manual,confirmAll]=useState(()=>{try{return localStorage.getItem('mergen.reviewVoice')==='1'}catch{return false}})
   const check=useRef(manual)
   const accept=useRef<(value:string)=>void>(()=>{})
-  const [level,measure]=useState(0)
-  const controls=useRef({skip:()=>{},mute:()=>{},quiet:()=>{},finish:()=>{}})
+  const controls=useRef({skip:()=>{},mute:()=>{},quiet:()=>{}})
   const {tr}=props
   const t=(a:string,b:string)=>tr?a:b
   useEffect(()=>{
-    let alive=true, disabled=false, silent=false, serial=0, talking=false
-    let lastSpoken='',spokenAt=-Infinity,previous='',previousAt=-Infinity
-    let media:MediaStream|undefined, processor:ScriptProcessorNode|undefined, output:AudioBufferSourceNode|undefined
-    const ctx=new AudioContext({sampleRate:16000})
-    let chunks:BlobPart[]=[], hot=0,tail=0,stage:Phase='start',cancel:AbortController|undefined
-    const state=(next:Phase)=>{stage=next;if(alive)set(next)}
-    const clear=()=>{chunks=[];hot=0;tail=0;talking=false}
-    function skip(){
-      serial++
-      if(stage==='review')accept.current('')
-      if(stage==='speak')spokenAt=performance.now()
-      if(stage==='think')latest.current.interrupt()
-      cancel?.abort()
-      output?.stop();output=undefined
-      clear();state('listen')
+    let alive=true,disabled=false,silent=false
+    // Each question gets a number. Anything that belongs to an older one is dropped.
+    let turn=0,last='',said=false,quietSince=-Infinity
+    let mic:Microphone|undefined,asking:Promise<string|undefined>|undefined
+    let stage:Phase='start'
+    const state=(next:Phase)=>{stage=next;if(alive){set(next);latest.current.phase?.(next)}}
+    const talker=new Talker({start:()=>{if(alive)state('speak')},sentence:text=>{if(alive)show(text)}})
+    const beat=setInterval(()=>{if(talker.active)latest.current.activity.current.volume=talker.volume},50)
+    // Stop talking at once. The answer so far stays in the chat.
+    function hush(){
+      turn++
+      talker.stop()
+      if(asking)cutAnswer()
     }
     function dispose(){
       if(!alive)return
+      hush()
+      if(stage==='review')accept.current('')
       alive=false
-      skip()
-      media?.getTracks().forEach(track=>track.stop())
-      processor?.disconnect()
+      clearInterval(beat)
+      mic?.stop()
+      talker.close()
       latest.current.activity.current.volume=0
-      void ctx.close()
-      void rpc({op:'voiceEnd',capture}).catch(()=>{})
     }
-    function error(){
+    function fail(reason?:unknown){
       if(!alive)return
       dispose()
       set('error')
-      show(t('Mikrofonu, ses modelini ve izinleri kontrol et.','Check microphone, speech model and permissions.'))
+      show(reason==='voiceMissing'?t('Yerel ses modelleri açılamadı.','Could not load the local speech models.')
+        :reason==='unavailable'?t('Mikrofon bağlantısı kesildi.','The microphone was disconnected.')
+        :t('Mikrofona erişilemedi. Windows izinlerini ve seçili aygıtı kontrol et.','Cannot access the microphone. Check Windows permissions and the selected device.'))
     }
-    async function finish(){
-      if(!alive||!talking)return
-      const turn=++serial
-      const active=()=>alive&&turn===serial
-      const clip=new Blob(chunks)
-      clear();state('decode')
-      const job=cancel=new AbortController()
-      try{
-        const data=await encode(clip)
+    async function answer(final:NonNullable<Heard['final']>){
+      let question=final.text.trim()
+      if(/^(?:dur|sus|iptal|yeter|stop|cancel|bekle|pause|enough)[.!?]*$/iu.test(question)){hush();state('listen');show(question);return}
+      if(/^(?:görüşmeyi bitir|sesli sohbeti (?:kapat|bitir)|end (?:the )?voice chat)[.!?]*$/iu.test(question)){latest.current.close();return}
+      const mine=++turn
+      const active=()=>alive&&mine===turn
+      if(check.current){
+        editDraft(question);state('review')
+        question=(await new Promise<string>(resolve=>{accept.current=resolve})).trim()
         if(!active())return
-        const heard=await rpc<Transcript>({op:'dictate',data,capture,live:true},job.signal)
-        if(!active())return
-        let question=heard.text.trim()
-        const normalize=(s:string)=>s.toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
-        const words=normalize(question)
-        if(!words)return
-        const now=performance.now()
-        const echo=now-spokenAt<18000&&words.length>5&&normalize(lastSpoken).includes(words)
-        const repeated=words===previous&&now-previousAt<25000
-        if(echo||repeated){
-          show(t('Yankı veya tekrar algılandı. Mesaj gönderilmedi.','Echo or duplicate detected. Nothing sent.'))
-          return
-        }
-        if(heard.review||check.current||/\b(?:open|close|send|delete|run|start|click|type|remove)\b|(?:^|\s)(?:aç|sil|kapat|gönder|başlat|çalıştır|tıkla|yaz)(?:\s|[.!?]|$)/iu.test(question)){
-          editDraft(question)
-          state('review')
-          question=await new Promise<string>(resolve=>{accept.current=resolve})
-          if(!active()||!question.trim())return
-          question=question.trim()
-        }
-        previous=normalize(question);previousAt=performance.now()
-        show(question)
-        if(/^(dur|sus|iptal|stop|cancel|bekle|pause)[.!?]*$/iu.test(question))return
-        if(/^(görüşmeyi bitir|sesli sohbeti kapat|end voice chat)[.!?]*$/iu.test(question)){latest.current.close();return}
-        state('think')
-        const answer=await latest.current.ask(question)
-        if(!active())return
-        if(!answer){show(t('Yanıt alınamadı. Sohbeti kontrol et.','No response. Check the chat.'));return}
-        if(silent){show(answer);return}
-        const plain=speechText(answer,heard.language)
-        for(const part of speechParts(plain)){
-          const response=await rpc<{audio:string}>({op:'speak',lang:heard.language,text:part},job.signal)
-          if(!active()||silent)return
-          const bytes=Uint8Array.from(atob(response.audio),c=>c.charCodeAt(0))
-          const buffer=await ctx.decodeAudioData(bytes.buffer)
-          if(!active()||silent)return
-          show(part);lastSpoken=part;spokenAt=performance.now()
-          state('speak')
-          const src=output=ctx.createBufferSource()
-          src.buffer=buffer;src.connect(ctx.destination)
-          await new Promise<void>(done=>{src.onended=()=>done();src.start()})
-          if(!active())return
-          spokenAt=performance.now();output=undefined
-        }
-      }catch(e){
-        if(active()){
-          if(e==='permission'||e==='voiceMissing'){error();return}
-          show(stage==='speak'?t('Ses üretilemedi. Yanıt sohbette.','Audio unavailable. See the chat.'):t('Tekrar söyler misin?','Could you repeat that?'))
-        }
-      }finally{if(active()){clear();state('listen')}}
+        if(!question){state('listen');return}
+      }
+      // The person went on talking before any reply was heard. Treat both
+      // parts as one question.
+      if(asking&&!said){question=last.replace(/[.…]$/,'')+' '+question;latest.current.interrupt()}
+      else if(asking)cutAnswer()
+      if(asking){
+        await asking.catch(()=>{})
+        // Let the chat show the finished turn before it gets the next question.
+        await new Promise(done=>setTimeout(done,60))
+      }
+      if(!active())return
+      last=question;said=false
+      show(question);state('think')
+      talker.begin()
+      const lang=final.language
+      const sentences=new Sentences(lang)
+      const feed=(text:string,done:boolean)=>{
+        if(!active()||silent)return
+        for(const sentence of sentences.take(text,done)){said=true;talker.say(sentence,languageOf(sentence,lang))}
+      }
+      // Never leave a long silence while the model thinks or searches.
+      const filler=setTimeout(()=>{if(active()&&!said&&!silent)talker.say(lang==='tr'?'Bir saniye, bakıyorum.':'One moment, let me check.',lang)},2600)
+      let text:string|undefined
+      try{text=await (asking=latest.current.ask(question,part=>feed(part,false)))}
+      finally{clearTimeout(filler);asking=undefined}
+      if(!active())return
+      if(!text){talker.stop();show(t('Yanıt alınamadı. Sohbeti kontrol et.','No response. Check the chat.'));state('listen');return}
+      feed(text,true)
+      if(silent){show(text);state('listen');return}
+      await talker.end()
+      if(!active())return
+      if(talker.failed)show(t('Ses üretilemedi. Yanıt sohbette.','Audio unavailable. See the chat.'))
+      quietSince=performance.now()
+      state('listen')
     }
-    const capture=crypto.randomUUID()
+    function heard(result:Heard){
+      if(!alive||stage==='review'||document.querySelector('dialog[open]'))return
+      if(talker.active){
+        // Lower the voice at the first unfamiliar word and stop at the second.
+        talker.duck(!!result.maybe&&!result.interrupt)
+        if(result.interrupt)hush()
+      }
+      if(!talker.active&&result.partial){show(result.partial);state('record')}
+      if(result.final)void answer(result.final).catch(()=>{if(alive)state('listen')})
+      else if(result.noise&&stage==='record')state(asking?'think':'listen')
+    }
     controls.current={
-      skip,finish:()=>void finish(),
-      mute:()=>{
-        disabled=!disabled;mute(disabled)
-        media?.getAudioTracks().forEach(track=>track.enabled=!disabled)
-        clear();if(stage==='record')state('listen')
-        if(disabled){measure(0);latest.current.activity.current.volume=0}
-      },
-      quiet:()=>{silent=!silent;silence(silent);if(stage==='speak')skip()}
+      skip:()=>{hush();state('listen')},
+      mute:()=>{disabled=!disabled;mute(disabled);mic?.enable(!disabled);if(stage==='record')state('listen')},
+      quiet:()=>{silent=!silent;silence(silent);if(silent&&stage==='speak'){talker.stop();state(asking?'think':'listen')}}
     }
     async function connect(){
       window.dispatchEvent(new Event('mergen-quiet'))
-      window.speechSynthesis?.cancel()
-      await ctx.resume()
-      const id=latest.current.id
-      media=await localTool('microphone',()=>navigator.mediaDevices.getUserMedia({video:false,audio:{
-        deviceId:id?{exact:id}:undefined,channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true
-      }}),capture,false,true)
-      if(!alive){media.getTracks().forEach(track=>track.stop());return}
-      media.getAudioTracks().forEach(track=>{track.enabled=!disabled;track.onended=error})
-      const source=ctx.createMediaStreamSource(media)
-      processor=ctx.createScriptProcessor(1024,1,1)
-      source.connect(processor);processor.connect(ctx.destination)
-      state('listen')
-      let noise=.003
-      processor.onaudioprocess=event=>{
-        if(!alive||disabled||stage==='decode'||stage==='review')return
-        if(document.querySelector('dialog[open]')){if(stage==='record')state('listen');clear();return}
-        const samples=event.inputBuffer.getChannelData(0)
-        const rms=Math.sqrt(samples.reduce((v,x)=>v+x*x,0)/samples.length)
-        const energy=Math.min(1,rms*9)
-        measure(energy);latest.current.activity.current.volume=energy
-        const sound=rms>Math.max(stage==='speak' ? .055 : .012,noise*3.3)
-        if(!talking&&!sound)noise=noise*.96+Math.min(rms,.015)*.04
-        hot=sound?hot+1:0
-        chunks.push(Int16Array.from(samples,x=>Math.max(-32768,Math.min(32767,x*32768))))
-        if(!talking){
-          if(chunks.length>8)chunks.shift()
-          if(hot<(stage==='speak'?5:3))return
-          const lead=chunks
-          if(stage==='think'||stage==='speak')skip()
-          chunks=lead;talking=true;state('record')
-        }
-        tail=sound?0:tail+1
-        if(tail>=18||chunks.length>=700)void finish()
+      const options={
+        context:()=>({spoken:talker.active||performance.now()-quietSince<1500?talker.current:''}),
+        heard,level:(volume:number)=>{if(alive&&!talker.active)latest.current.activity.current.volume=disabled?0:volume},lost:fail
       }
+      let id=latest.current.id
+      let opened=await openMicrophone(id,options)
+      if(!alive){opened.stop();return}
+      if(!id&&phoneQuality(opened.label)){
+        // The default is a Bluetooth headset. Listen through another microphone
+        // so that the headset keeps its full sound quality.
+        const other=(await navigator.mediaDevices.enumerateDevices()).find(d=>d.kind==='audioinput'&&d.label&&
+          !['default','communications'].includes(d.deviceId)&&!phoneQuality(d.label))
+        if(other&&alive){
+          opened.stop()
+          opened=await openMicrophone(other.deviceId,options)
+          if(!alive){opened.stop();return}
+          advise(t('Kulaklığın sesi net kalsın diye bilgisayarın mikrofonunu kullanıyorum.','Using the computer microphone so your headset keeps full sound quality.'))
+        }
+      }else if(phoneQuality(opened.label)){
+        advise(t('Bluetooth mikrofonu açıkken Windows sesi telefon kalitesine düşürür. Ayarlardan başka bir mikrofon seçebilirsin.','Windows lowers a Bluetooth headset to phone quality while its microphone is open. You can pick another microphone in Settings.'))
+      }
+      mic=opened
+      mic.enable(!disabled)
+      state('listen')
     }
     const stop=()=>{dispose();latest.current.close()}
     const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]'))stop()}
     window.addEventListener('mergen-stop',stop)
     window.addEventListener('keydown',key)
     window.addEventListener('pagehide',stop)
-    void connect().catch(error)
+    void connect().catch(fail)
     return ()=>{window.removeEventListener('mergen-stop',stop);window.removeEventListener('keydown',key);window.removeEventListener('pagehide',stop);dispose()}
   },[])
   return <div className="voiceStrip" data-phase={phase}>
-    <div className="voiceArt" aria-hidden="true"><div style={{transform:'scale('+(1+level*.21)+')'}}/></div>
-    <div className="meterRing" style={{boxShadow:'0 0 0 '+Math.round(level*11)+'px #62dfc429'}}><AudioLines/></div>
     <div className="liveCaption"><b role="status">{muted?t('Mikrofon kapalı','Muted'):labels[phase][tr?0:1]}</b>
-      <small>{phase==='review'?t('Metni düzeltebilir veya silebilirsin.','Edit or discard the transcript.'):phase==='record'?t('Bitirdiğinde kısa bir ara ver.','Pause when you finish.'):phase==='decode'?t('Ses cihazında işleniyor.','Processing audio locally.'):caption||t('Konuşmaya başla. Araya girebilirsin.','Start talking. You can interrupt.')}</small></div>
+      <small>{phase==='review'?t('Metni düzeltebilir veya silebilirsin.','Edit or discard the transcript.'):caption||t('Konuşmaya başla. İstediğin an sözümü kesebilirsin.','Start talking. You can interrupt me at any time.')}</small>
+      {tip&&<small className="voiceTip">{tip}</small>}</div>
     {phase==='review'&&<div className="voiceDraft">
       <textarea aria-label={t('Duyduğum metin','Heard text')} value={draft} onChange={e=>editDraft(e.target.value)}/>
       <button onClick={()=>accept.current('')}>{t('Vazgeç','Discard')}</button>
@@ -191,7 +170,7 @@ export function LiveVoice(props:Props){
     {phase!=='error'&&<>
     <button title={muted?t('Sesi aç','Unmute'):t('Sessize al','Mute')} aria-label={muted?t('Sesi aç','Unmute'):t('Sessize al','Mute')} aria-pressed={muted} onClick={()=>controls.current.mute()}>{muted?<MicOff/>:<Mic/>}</button>
     <button title={t('Yanıtı seslendir','Play replies')} aria-label={t('Yanıtı seslendir','Play replies')} aria-pressed={!quiet} onClick={()=>controls.current.quiet()}>{quiet?<VolumeX/>:<Volume2/>}</button>
-    <button title={phase==='record'?t('Konuşmayı gönder','Send speech'):t('Yanıtı kes','Interrupt')} aria-label={phase==='record'?t('Konuşmayı gönder','Send speech'):t('Yanıtı kes','Interrupt')} disabled={phase==='listen'||phase==='start'} onClick={()=>phase==='record'?controls.current.finish():controls.current.skip()}><SkipForward/></button>
+    <button title={t('Sözünü kes','Interrupt')} aria-label={t('Sözünü kes','Interrupt')} disabled={phase!=='think'&&phase!=='speak'} onClick={()=>controls.current.skip()}><SkipForward/></button>
     </>}
     <button className="hang" title={t('Sesli sohbeti bitir','End voice chat')} aria-label={t('Sesli sohbeti bitir','End voice chat')} onClick={props.close}><PhoneOff/></button></div>
     {phase!=='error'&&<label className="checkVoice"><input type="checkbox" checked={manual} onChange={e=>{check.current=e.target.checked;confirmAll(e.target.checked);try{localStorage.setItem('mergen.reviewVoice',e.target.checked?'1':'0')}catch{}}}/>{t('Her mesajı göndermeden önce göster','Review every message before sending')}</label>}

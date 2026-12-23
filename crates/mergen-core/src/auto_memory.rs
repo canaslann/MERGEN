@@ -1,5 +1,6 @@
 //! Extract profile fields from a single user message. Never replay the
 //! transcript, assistant responses or past memories into the extractor.
+use crate::off_the_record;
 use serde_json::Value;
 use std::io;
 
@@ -16,6 +17,216 @@ const FIELDS: &[(&str, &str)] = &[
     ("goal", "Uzun vadeli hedefim"),
 ];
 
+pub(crate) const STUDY: &str = "Eğitimim";
+pub(crate) const DATES: &str = "Önemli tarihlerim";
+pub(crate) const FAVORITES: &str = "Sevdiklerim";
+pub(crate) const PEOPLE: &str = "Yakınlarım";
+
+/// Fields that collect values instead of replacing them.
+pub(crate) fn is_list(label: &str) -> bool {
+    matches!(
+        label,
+        "Kullandığım araçlar" | "İlgi alanım" | DATES | FAVORITES | PEOPLE
+    )
+}
+
+/// The separate values of an entry. A project field can hold two names.
+pub(crate) fn items(label: &str, value: &str) -> Vec<String> {
+    if is_list(label) || label == "Projem" {
+        value.split(", ").map(str::to_owned).collect()
+    } else {
+        vec![value.to_owned()]
+    }
+}
+
+/// Lower-case words with Turkish letters folded. Apostrophes stay, so "Van'da"
+/// remains one word.
+pub fn keys(text: &str) -> Vec<String> {
+    folded(text)
+        .replace(['’', '‘'], "'")
+        .split(|c: char| !c.is_alphanumeric() && !"'+#.-".contains(c))
+        .map(|w| w.trim_matches(|c: char| "'.-".contains(c)))
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The value as whole words. "Go" is not in "Google", and "can" in "can you"
+/// is not a name.
+pub(crate) fn mentions(text: &str, value: &str) -> bool {
+    let words = keys(text);
+    let value = keys(value);
+    !value.is_empty()
+        && words.windows(value.len()).enumerate().any(|(i, part)| {
+            let last = value.len() - 1;
+            part[..last] == value[..last]
+                && (part[last] == value[last]
+                    || part[last].split('\'').next() == Some(value[last].as_str()))
+                && !(value == ["can"]
+                    && words.get(i + 1).is_some_and(|next| {
+                        ["you", "we", "i", "they", "this", "it"].contains(&next.as_str())
+                    }))
+        })
+}
+
+fn cues(label: &str) -> &'static [&'static str] {
+    match label {
+        "Adım" => &[" adim ", " ismim ", " my name ", " i am ", " i'm ", " ben "],
+        "Hitap tercihim" => &[" bana ", " hitap", " call me ", " nickname ", " lakabim "],
+        "Projem" => &[" proje", " my project", " gelistiriyorum ", " working on "],
+        "İşverenim" => &[
+            " calisiyorum ",
+            " calisirim ",
+            " ise basladim ",
+            " i work ",
+            " i now work ",
+            " i joined ",
+            " i'm working at ",
+        ],
+        "Mesleğim" => &[
+            " meslegim ",
+            " calisiyorum ",
+            " i am ",
+            " i'm ",
+            " my job ",
+            " ben ",
+        ],
+        "Kullandığım araçlar" => &[
+            " kullaniyorum ",
+            " kullanirim ",
+            " kullandigim ",
+            " yaziyorum ",
+            " i use ",
+            " i also use ",
+            " i now use ",
+            " i only use ",
+            " i'm using ",
+            " i switched ",
+        ],
+        "İlgi alanım" => &[
+            // "Suyla ilgili" is about a topic, not about the user.
+            " ilgi alan",
+            " ilgi duy",
+            " ilgim",
+            " ilgilen",
+            " ilgiler",
+            " seviyorum ",
+            " severim ",
+            " hobi",
+            " interest",
+            " i like ",
+            " i love ",
+            " i enjoy ",
+        ],
+        "Uzun vadeli hedefim" => &[" hedef", " istiyorum ", " amacim ", " my goal ", " i want "],
+        "Yanıt dilim" | "Yanıt tercihim" => &[
+            " tercih",
+            " bundan sonra ",
+            " her zaman ",
+            " prefer ",
+            " from now on ",
+            " always ",
+        ],
+        STUDY => &[
+            " okuyorum ",
+            " ogrencisiyim ",
+            " i study ",
+            " student ",
+            " studying ",
+        ],
+        DATES => &[
+            " sinav",
+            " vize",
+            " final",
+            " my ",
+            " teslim",
+            " mulakat",
+            " deadline ",
+        ],
+        FAVORITES => &[" en sevdigim ", " favorite ", " favourite "],
+        PEOPLE => &[" adi ", " name is ", " called "],
+        _ => &[],
+    }
+}
+
+fn clauses(text: &str) -> impl Iterator<Item = &str> {
+    text.split_inclusive(['.', '!', '?', ';', '\n'])
+}
+
+fn about(label: &str, words: &[String]) -> bool {
+    let cues = cues(label);
+    if cues.is_empty() {
+        // A field the user named, such as "Şehrim".
+        return keys(label)
+            .iter()
+            .filter(|l| l.len() >= 3)
+            .any(|l| words.contains(l));
+    }
+    let line = format!(" {} ", words.join(" "));
+    cues.iter().any(|cue| line.contains(cue))
+}
+
+/// The user stated this very fact: the value as whole words, next to wording
+/// that belongs to the field. "Where should we go" says nothing about Go.
+pub(crate) fn states(label: &str, value: &str, text: &str) -> bool {
+    let whole = keys(value).len() >= 4;
+    clauses(text)
+        .filter(|clause| !clause.ends_with('?'))
+        .any(|clause| mentions(clause, value) && (whole || about(label, &keys(clause))))
+}
+
+/// A question about the field itself, like "Projemin adı neydi?".
+pub(crate) fn asks_about(label: &str, text: &str) -> bool {
+    clauses(text).any(|clause| {
+        let words = keys(clause);
+        words.len() <= 8
+            && (clause.ends_with('?')
+                || words.iter().any(|w| {
+                    ["ne", "neydi", "nedir", "hangi", "what", "what's", "which"]
+                        .contains(&w.as_str())
+                }))
+            && about(label, &words)
+    })
+}
+
+/// Any profile field, with an unknown value. Used only for turns that an
+/// older version hid without a reason.
+pub(crate) fn states_any<'a>(mut labels: impl Iterator<Item = &'a str>, text: &str) -> bool {
+    let line = format!(" {} ", keys(text).join(" ")).replace(" adim adim ", " ");
+    [
+        " adim ",
+        " ismim ",
+        " my name ",
+        " hitap ",
+        " call me ",
+        " projem",
+        " my project",
+        " gelistiriyorum ",
+        " working on ",
+        " calisiyorum ",
+        " i work ",
+        " i joined ",
+        " meslegim ",
+        " my job ",
+        " kullaniyorum ",
+        " i use ",
+        " i also use ",
+        " i now use ",
+        " i switched ",
+        " ilgi alan",
+        " my interest",
+        " hedefim ",
+        " my goal ",
+        " tercih ederim ",
+        " i prefer ",
+    ]
+    .iter()
+    .any(|cue| line.contains(cue))
+        || labels.any(|label| {
+            cues(label).is_empty() && clauses(text).any(|clause| about(label, &keys(clause)))
+        })
+}
+
 pub(crate) fn folded(s: &str) -> String {
     s.replace('İ', "i")
         .to_lowercase()
@@ -25,34 +236,6 @@ pub(crate) fn folded(s: &str) -> String {
         .replace('ü', "u")
         .replace('ö', "o")
         .replace('ç', "c")
-}
-
-pub fn off_the_record(text: &str) -> bool {
-    let s = folded(text)
-        .replace('’', "'")
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let padded = format!(" {s} ");
-    [
-        " kaydetme ",
-        " kaydetmeni istemiyorum ",
-        " kayda alma ",
-        " bunu saklama ",
-        " hafizana yazma ",
-        " hafizana alma ",
-        " hafizaya alma ",
-        " bunu hatirlama ",
-        " aklinda tutma ",
-        " don't save ",
-        " do not save ",
-        " don't remember ",
-        " do not remember ",
-        " off the record ",
-    ]
-    .iter()
-    .any(|phrase| padded.contains(phrase))
 }
 
 pub fn eligible(text: &str) -> bool {
@@ -168,7 +351,17 @@ pub(crate) fn direct(text: &str) -> Option<(&'static str, String)> {
     let line = line
         .trim_start_matches("aslinda ")
         .trim_start_matches("actually ");
-    let tools = if line.starts_with("i use ") && words.len() == 3
+    // "Docker da kullanıyorum" and "Artık Docker da kullanıyorum"
+    let also = words.len() >= 3
+        && line.ends_with(" kullaniyorum")
+        && matches!(
+            folded(words[words.len() - 2]).as_str(),
+            "da" | "de" | "ta" | "te"
+        )
+        && (words.len() == 3 || words.len() == 4 && line.starts_with("artik "));
+    let tools = if also {
+        Some(words[words.len() - 3])
+    } else if line.starts_with("i use ") && words.len() == 3
         || line.starts_with("i also use ") && words.len() == 4
         || line.starts_with("i switched from ") && words.len() == 6 && folded(words[4]) == "to"
     {
@@ -244,6 +437,9 @@ pub(crate) fn direct(text: &str) -> Option<(&'static str, String)> {
             .or_else(|| rest.split_once(" degil "))
             .map_or(rest, |(_, new)| new);
         let candidate = candidate.strip_prefix("now ").unwrap_or(candidate);
+        if label == "Adım" && not_a_name(candidate) {
+            return None;
+        }
         if candidate != folded(value)
             || value.chars().count() < 2
             || value.len() > 80
@@ -289,33 +485,56 @@ pub(crate) fn reconcile(label: &str, previous: &str, value: &str, prompt: &str) 
     if identity(label, previous) == identity(label, value) {
         return previous.to_owned();
     }
-    if !matches!(label, "Kullandığım araçlar" | "İlgi alanım") {
+    if !is_list(label) {
         return value.to_owned();
     }
-    let text = format!(" {} ", folded(prompt));
-    let replace = [
-        " artik ",
-        " yerine ",
-        " only ",
-        " instead ",
-        " switched ",
-        " no longer ",
-        " sadece ",
-    ]
-    .iter()
-    .any(|cue| text.contains(cue));
-    let replaced = previous.split(", ").find(|item| {
-        let term = folded(item);
-        text.contains(&format!(" {term} yerine "))
-            || text.contains(&format!(" switched from {term} to "))
-    });
-    if replace && replaced.is_none() {
+    if matches!(label, DATES | FAVORITES | PEOPLE) {
+        return collect(label, previous, value);
+    }
+    let words = folded(prompt)
+        .replace('’', "'")
+        .split(|c: char| c.is_whitespace() || ",.;!?".contains(c))
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = format!(" {words} ");
+    let old: Vec<_> = previous.split(", ").collect();
+    // Forget only what the user names. "Artık" alone means "now", not "only".
+    let dropped = |item: &str| {
+        let t = folded(item);
+        [
+            format!(" {t} yerine "),
+            format!(" switched from {t} "),
+            format!(" instead of {t} "),
+            format!(" no longer use {t} "),
+            format!(" don't use {t} "),
+            format!(" do not use {t} "),
+            format!(" stopped using {t} "),
+            format!(" {t} kullanmiyorum "),
+            format!(" {t} artik kullanmiyorum "),
+        ]
+        .iter()
+        .any(|cue| text.contains(cue))
+            || ["", "i", "u", "yi", "yu", "'i", "'u", "'yi", "'yu"]
+                .iter()
+                .any(|end| text.contains(&format!(" {t}{end} biraktim ")))
+    };
+    let exclusive = [" only ", " sadece ", " yalnizca "]
+        .iter()
+        .any(|cue| text.contains(cue));
+    // "I use Go instead" does not say of what. Clear only with one candidate.
+    let unnamed = old.len() == 1
+        && [" onun yerine ", " bunun yerine ", " instead "]
+            .iter()
+            .any(|cue| text.contains(cue))
+        && !text.contains(" instead of ");
+    if exclusive || unnamed {
         return value.to_owned();
     }
     let mut items: Vec<String> = Vec::new();
-    for item in previous
-        .split(", ")
-        .filter(|item| Some(*item) != replaced)
+    for item in old
+        .into_iter()
+        .filter(|item| !dropped(item))
         .chain(value.split(", "))
     {
         if !items
@@ -326,6 +545,97 @@ pub(crate) fn reconcile(label: &str, previous: &str, value: &str, prompt: &str) 
         }
     }
     items.join(", ")
+}
+
+/// What an entry is about: "fizik sınavım" in "fizik sınavım 12 Ocak'ta".
+fn topic(label: &str, item: &str) -> String {
+    let words = keys(item);
+    let end = match label {
+        DATES => words
+            .iter()
+            .position(|w| w.starts_with(|c: char| c.is_ascii_digit()) || month(w)),
+        FAVORITES => Some(3.min(words.len())),
+        // Only one of these per person. There can be several brothers.
+        PEOPLE => {
+            let one = [
+                "annem", "babam", "esim", "karim", "kocam", "sevgilim", "nisanlim", "mother",
+                "father", "wife", "husband",
+            ];
+            one.contains(&words[0].as_str()).then_some(1)
+        }
+        _ => None,
+    };
+    words[..end.unwrap_or(words.len())].join(" ")
+}
+
+/// Add to a list, replacing an older value about the same thing.
+fn collect(label: &str, previous: &str, value: &str) -> String {
+    let mut items: Vec<&str> = previous.split(", ").collect();
+    for new in value.split(", ") {
+        items.retain(|old| topic(label, old) != topic(label, new));
+        items.push(new);
+    }
+    // The oldest dates are the first to become useless.
+    while items.len() > 1 && items.iter().map(|i| i.len() + 2).sum::<usize>() > 400 {
+        items.remove(0);
+    }
+    items.join(", ")
+}
+
+/// "Adım" also means "step": "adım adım", "adım at", "adım sayar".
+pub(crate) fn not_a_name(folded: &str) -> bool {
+    matches!(
+        folded,
+        "adim"
+            | "at"
+            | "attim"
+            | "atma"
+            | "atmak"
+            | "atla"
+            | "say"
+            | "sayar"
+            | "sayisi"
+            | "sayaci"
+            | "bir"
+            | "iki"
+            | "uc"
+            | "ilk"
+            | "son"
+            | "sonraki"
+            | "nedir"
+            | "neydi"
+            | "ne"
+            | "ismim"
+            | "burada"
+            | "yaz"
+            | "yazsin"
+            | "anlat"
+            | "degisti"
+            | "degil"
+            | "yanlis"
+            | "step"
+            | "here"
+            | "wrong"
+            | "changed"
+    )
+}
+
+/// Wording that corrects a known name, so no question is needed.
+pub(crate) fn corrects_name(text: &str) -> bool {
+    let s = format!(" {} ", folded(text).replace(['.', ',', '!'], " "));
+    [
+        " degil ",
+        " aslinda ",
+        " actually ",
+        " is now ",
+        " yeni adim ",
+        " degistirdim ",
+        " degisti ",
+        " changed my name ",
+        " not ",
+    ]
+    .iter()
+    .any(|cue| s.contains(cue))
 }
 
 // Require a direct self-introduction for a name and a lasting preference
@@ -396,9 +706,10 @@ fn supported(field: &str, value: &str, source: &str) -> bool {
                     .starts_with("de calisiyorum")
         }
         "name" => {
-            !source[index + needle.len()..]
-                .trim_start()
-                .starts_with("olsun")
+            !not_a_name(&needle)
+                && !source[index + needle.len()..]
+                    .trim_start()
+                    .starts_with("olsun")
                 && ["adim", "ismim", "ben", "my name is", "i am", "i'm", "i’m"]
                     .iter()
                     .any(|cue| {
@@ -433,8 +744,458 @@ fn supported(field: &str, value: &str, source: &str) -> bool {
         ]
         .iter()
         .any(|c| source.contains(c)),
-        _ => true,
+        _ => stated(field, value, source),
     }
+}
+
+/// The extractor model copies words out of requests: "Oluşturduğun ... sil"
+/// became a job and "metin dosyası" a tool. The sentence with the value has to
+/// say that it is one.
+fn stated(field: &str, value: &str, source: &str) -> bool {
+    let (label, more): (&str, &[&str]) = match field {
+        "project" => (
+            "Projem",
+            &[
+                " yapiyorum ",
+                " yaziyorum ",
+                " kuruyorum ",
+                " tasarliyorum ",
+                " calisiyorum ",
+                " building ",
+                " developing ",
+                " writing ",
+                " making ",
+            ],
+        ),
+        "job" => (
+            "Mesleğim",
+            &[" isim ", " calistim ", " i work ", " working as "],
+        ),
+        "tools" => (
+            "Kullandığım araçlar",
+            &[
+                " kullanir",
+                " calisiyorum ",
+                " gelistiriyorum ",
+                " kodluyorum ",
+                " gectim ",
+                " using ",
+                " i work with ",
+                " i code ",
+                " i write ",
+                " i develop ",
+                " i program ",
+                " my editor ",
+            ],
+        ),
+        "interest" => (
+            "İlgi alanım",
+            &[
+                " merak",
+                " bayilirim ",
+                " bayiliyorum ",
+                " hoslan",
+                " tutku",
+                " into ",
+                " fan of ",
+                " enjoy ",
+                " love ",
+                " passion",
+                " caliyorum ",
+                " oynuyorum ",
+                " yapiyorum ",
+            ],
+        ),
+        "goal" => (
+            "Uzun vadeli hedefim",
+            &[
+                " isterim ",
+                " hayalim ",
+                " planliyorum ",
+                " goal ",
+                " i'd like to ",
+                " i plan to ",
+                " i hope to ",
+                " dream ",
+                " aiming ",
+            ],
+        ),
+        _ => return true,
+    };
+    let last = keys(value).pop().unwrap_or_default();
+    clauses(source)
+        .filter(|clause| !clause.ends_with('?') && mentions(clause, value))
+        .any(|clause| {
+            let words = keys(clause);
+            let line = format!(" {} ", words.join(" "));
+            about(label, &words)
+                || more.iter().any(|cue| line.contains(cue))
+                // "Öğretmenim." and "Yazılımcıyım." are whole statements.
+                || field == "job"
+                    && words.len() <= 5
+                    && words.last() == Some(&last)
+                    && ["im", "um"].iter().any(|end| last.ends_with(end))
+        })
+}
+
+fn month(word: &str) -> bool {
+    [
+        "ocak",
+        "subat",
+        "mart",
+        "nisan",
+        "mayis",
+        "haziran",
+        "temmuz",
+        "agustos",
+        "eylul",
+        "ekim",
+        "kasim",
+        "aralik",
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ]
+    .contains(&word.split('\'').next().unwrap_or(word))
+}
+
+/// "12 Ocak", "January 12", "12.01" or "12.01.2027"
+fn has_date(words: &[String]) -> bool {
+    let day = |w: &str| {
+        let digits: String = w.chars().take_while(char::is_ascii_digit).collect();
+        let rest = &w[digits.len()..];
+        matches!(digits.parse(), Ok(1..=31))
+            && (rest.is_empty()
+                || ["'", "st", "nd", "rd", "th"]
+                    .iter()
+                    .any(|r| rest.starts_with(r)))
+    };
+    words
+        .windows(2)
+        .any(|w| day(&w[0]) && month(&w[1]) || month(&w[0]) && day(&w[1]))
+        || words.iter().any(|w| {
+            let date = w.split('\'').next().unwrap_or(w);
+            let parts: Vec<_> = date.split('.').map(str::parse::<u32>).collect();
+            matches!(
+                parts[..],
+                [Ok(1..=31), Ok(1..=12)] | [Ok(1..=31), Ok(1..=12), Ok(2000..=2100)]
+            )
+        })
+}
+
+pub(crate) fn dated(text: &str) -> bool {
+    has_date(&keys(text))
+}
+
+/// Things people have dates for, with the user as the owner.
+const EVENTS: &[&str] = &[
+    "sinavim",
+    "vizem",
+    "vizelerim",
+    "finalim",
+    "finallerim",
+    "butum",
+    "mulakatim",
+    "sunumum",
+    "savunmam",
+    "teslimim",
+    "mezuniyetim",
+    "ucusum",
+    "dugunum",
+    "stajim",
+    "toplantim",
+];
+const EVENTS_EN: &[&str] = &[
+    "exam",
+    "exams",
+    "midterm",
+    "midterms",
+    "final",
+    "finals",
+    "interview",
+    "deadline",
+    "presentation",
+    "defense",
+    "defence",
+    "graduation",
+    "flight",
+    "wedding",
+    "internship",
+];
+const FIELDS_OF_STUDY: &[&str] = &[
+    "muhendis",
+    "universite",
+    "bolum",
+    "fakulte",
+    "lisans",
+    "doktora",
+    "hukuk",
+    "isletme",
+    "iktisat",
+    "matematik",
+    "fizik",
+    "kimya",
+    "biyoloji",
+    "psikoloji",
+    "mimarlik",
+    "ogretmenli",
+    "tip",
+    "sinif",
+    "lise",
+    "engineering",
+    "science",
+    "law",
+    "medicine",
+    "math",
+    "physics",
+    "chemistry",
+    "biology",
+    "psychology",
+    "economics",
+    "architecture",
+    "business",
+    "university",
+];
+/// "Annemin adı ..." with the ending removed later.
+const RELATIONS: &[&str] = &[
+    "annemin",
+    "babamin",
+    "kardesimin",
+    "ablamin",
+    "abimin",
+    "agabeyimin",
+    "esimin",
+    "karimin",
+    "kocamin",
+    "oglumun",
+    "kizimin",
+    "sevgilimin",
+    "nisanlimin",
+    "arkadasimin",
+    "kuzenimin",
+    "hocamin",
+    "danismanimin",
+    "kedimin",
+    "kopegimin",
+];
+const RELATIONS_EN: &[&str] = &[
+    "mother",
+    "father",
+    "sister",
+    "brother",
+    "wife",
+    "husband",
+    "son",
+    "daughter",
+    "girlfriend",
+    "boyfriend",
+    "friend",
+    "cousin",
+    "cat",
+    "dog",
+    "advisor",
+];
+
+/// The statements of a message that may be learned from at all.
+pub fn plain_facts(text: &str) -> Vec<(&'static str, String)> {
+    if eligible(text) {
+        statements(text)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Durable facts in plain, complete statements. The extractor model misses
+/// these fields, and it is not needed for them. Values are the user's words.
+pub(crate) fn statements(text: &str) -> Vec<(&'static str, String)> {
+    let mut found: Vec<(&'static str, String)> = Vec::new();
+    if folded(text).contains("degil mi") {
+        return found;
+    }
+    // A full stop inside "12.01.2027" does not end a sentence.
+    let mut parts = vec![String::new()];
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        // "3. sınıf" continues, "12 Ocak'ta. Sonra" does not.
+        let ordinal = parts
+            .last()
+            .unwrap()
+            .ends_with(|p: char| p.is_ascii_digit())
+            && chars.clone().nth(1).is_some_and(char::is_lowercase);
+        let end = "!?;\n,".contains(c)
+            || c == '.' && !ordinal && chars.peek().is_none_or(|next| next.is_whitespace());
+        if c == '?' {
+            parts.last_mut().unwrap().push(c);
+        }
+        if end {
+            parts.push(String::new());
+        } else if c != '?' {
+            parts.last_mut().unwrap().push(c);
+        }
+    }
+    for part in parts.iter().filter(|p| !p.ends_with('?')) {
+        let mut words: Vec<&str> = part.split_whitespace().collect();
+        let fold = |words: &[&str]| -> Vec<String> {
+            words.iter().map(|w| folded(w).replace('’', "'")).collect()
+        };
+        while words.first().is_some_and(|w| {
+            [
+                "ve", "ayrica", "benim", "bu", "arada", "ama", "ben", "and", "also", "but", "so",
+            ]
+            .contains(&folded(w).as_str())
+        }) {
+            words.remove(0);
+        }
+        let low = fold(&words);
+        if !(3..=12).contains(&words.len())
+            || low.iter().any(|w| {
+                [
+                    "sanirim", "galiba", "belki", "keske", "herhalde", "gibi", "dedi", "diyor",
+                    "soyledi", "mi", "mu", "degil", "yok", "eski", "ne", "hangi", "kim", "nasil",
+                    "neden", "said", "says", "think", "maybe", "probably", "not", "no", "was",
+                    "were", "if", "what", "who", "wish", "would",
+                ]
+                .contains(&w.as_str())
+            })
+        {
+            continue;
+        }
+        let is = |i: usize, list: &[&str]| low.get(i).is_some_and(|w| list.contains(&w.as_str()));
+        let from = |i: usize| words[i..].join(" ");
+        let last = low.len() - 1;
+        let handing_in = low.iter().any(|w| w.starts_with("teslim"))
+            && low.iter().any(|w| {
+                [
+                    "projem", "projemin", "odevim", "odevimin", "tezim", "tezimin",
+                ]
+                .contains(&w.as_str())
+            });
+        let fact = if low[..last.min(4)]
+            .iter()
+            .any(|w| EVENTS.contains(&w.as_str()))
+            || handing_in
+            || low[0] == "my"
+                && low[1..]
+                    .iter()
+                    .take(4)
+                    .any(|w| EVENTS_EN.contains(&w.as_str()))
+        {
+            // "Sınavım 12 Ocak'taydı" is already over.
+            let past = low[last].ends_with("ydi") || low[last].ends_with("ydu");
+            (has_date(&keys(part)) && !past).then(|| (DATES, from(usize::from(low[0] == "my"))))
+        } else if low[last] == "okuyorum" || low[last] == "ogrencisiyim" {
+            let field = |w: &String| FIELDS_OF_STUDY.iter().any(|f| w.starts_with(f));
+            let reading = low.iter().any(|w| {
+                [
+                    "kitab", "kitap", "roman", "makale", "haber", "yazi", "hakkinda",
+                ]
+                .iter()
+                .any(|r| w.starts_with(r))
+            });
+            (!reading && low[..last].iter().any(field)).then(|| (STUDY, words[..last].join(" ")))
+        } else if is(0, &["i"]) && is(1, &["study"])
+            || is(0, &["i'm"]) && is(1, &["studying"])
+            || is(0, &["i"]) && is(1, &["am"]) && is(2, &["studying"])
+        {
+            let start = if is(1, &["am"]) { 3 } else { 2 };
+            low.get(start)
+                .is_some_and(|w| {
+                    FIELDS_OF_STUDY.iter().any(|f| w.starts_with(f))
+                        || low.len() > start + 1
+                            && FIELDS_OF_STUDY
+                                .iter()
+                                .any(|f| low[start + 1].starts_with(f))
+                })
+                .then(|| (STUDY, from(start)))
+        } else if is(0, &["hedefim"])
+            || is(0, &["uzun"]) && is(1, &["vadeli"]) && is(2, &["hedefim"])
+            || is(0, &["en"]) && is(1, &["buyuk"]) && is(2, &["hedefim"])
+        {
+            let start = if low[0] == "hedefim" { 1 } else { 3 };
+            (words.len() > start).then(|| ("Uzun vadeli hedefim", from(start)))
+        } else if low[last] == "istiyorum" && is(last - 1, &["olmak"]) {
+            let vague = [
+                "emin", "yardimci", "yalniz", "tek", "rahat", "hazir", "haberdar", "uye", "sahibi",
+                "burada", "orada", "seninle", "onunla", "mutlu", "net", "acik", "adil", "kisa",
+            ];
+            (last >= 2 && !vague.contains(&low[last - 2].as_str()) && last <= 7)
+                .then(|| ("Uzun vadeli hedefim", words[..last].join(" ")))
+        } else if low.join(" ").starts_with("my goal is ") {
+            Some((
+                "Uzun vadeli hedefim",
+                from(if is(3, &["to"]) { 4 } else { 3 }),
+            ))
+        } else if low.join(" ").starts_with("i want to become ") {
+            Some(("Uzun vadeli hedefim", from(3)))
+        } else if is(0, &["en"]) && is(1, &["sevdigim"]) && words.len() >= 4 {
+            Some((FAVORITES, from(0)))
+        } else if is(0, &["my"])
+            && is(1, &["favorite", "favourite"])
+            && low.iter().any(|w| w == "is")
+        {
+            Some((FAVORITES, from(1)))
+        } else {
+            person(&words, &low)
+        };
+        if let Some((label, value)) = fact {
+            let clean = !value.contains(['?', ':', '<', '>', '/', '\\', '=']);
+            if clean && (2..=120).contains(&value.len()) && !found.iter().any(|(l, _)| *l == label)
+            {
+                found.push((label, value));
+            }
+        }
+    }
+    found
+}
+
+fn person(words: &[&str], low: &[String]) -> Option<(&'static str, String)> {
+    let name = |parts: &[&str]| {
+        ((1..=2).contains(&parts.len())
+            && parts.iter().all(|p| {
+                p.chars().count() >= 2
+                    && !["Prof", "Dr", "Doç", "Mr", "Mrs", "Ms"].contains(p)
+                    && p.starts_with(char::is_uppercase)
+                    && p.chars().all(|c| c.is_alphabetic() || c == '-')
+            }))
+        .then(|| parts.join(" "))
+    };
+    if let Some(i) = low[..low.len().min(3)]
+        .iter()
+        .position(|w| RELATIONS.contains(&w.as_str()))
+    {
+        if low.get(i + 1).is_some_and(|w| w == "adi" || w == "ismi") {
+            let name = name(&words[i + 2..])?;
+            let mut relation = words[i].to_owned();
+            // "kardeşimin" without its two-letter ending
+            relation.pop();
+            relation.pop();
+            let relation = [&words[..i], &[relation.as_str()]].concat().join(" ");
+            return Some((PEOPLE, format!("{relation} {name}")));
+        }
+        return None;
+    }
+    let relation = low.get(1)?.trim_end_matches("'s");
+    if low[0] != "my" || !RELATIONS_EN.contains(&relation) {
+        return None;
+    }
+    let rest = low[2..].join(" ");
+    let skip = if low[1].ends_with("'s") && rest.starts_with("name is ")
+        || !low[1].ends_with("'s") && rest.starts_with("is called ")
+    {
+        4
+    } else {
+        return None;
+    };
+    Some((PEOPLE, format!("{relation} {}", name(&words[skip..])?)))
 }
 
 pub const INSTRUCTION: &str = r#"Extract stable first-person facts in Turkish or English as flat JSON. Copy short exact substrings only. Omit absent keys. Default {}.
@@ -602,5 +1363,229 @@ mod tests {
             ]
         );
         assert!(parse("Selam", "non-json").is_err());
+        // Requests of 24 December that ended up in the profile.
+        for (text, output) in [
+            ("Oluşturduğun kıma söyle sil.", r#"{"job":"Oluşturduğun"}"#),
+            (
+                "Masaüstünde bir metin dosyası oluştur, adı notlar olsun",
+                r#"{"tools":"metin dosyası"}"#,
+            ),
+            (
+                "Şunu tek dosya şekle getir",
+                r#"{"interest":"tek dosya şekle"}"#,
+            ),
+            ("Suyla ilgili bilgi ver", r#"{"interest":"Suyla"}"#),
+            (
+                "Docker kullanıyor musun? Rapor hazırla.",
+                r#"{"tools":"Docker"}"#,
+            ),
+        ] {
+            assert!(parse(text, output).unwrap().is_empty(), "{text}");
+        }
+        for (text, output) in [
+            ("Öğretmenim.", r#"{"job":"Öğretmenim"}"#),
+            ("Hemşire olarak çalışıyorum.", r#"{"job":"Hemşire"}"#),
+            (
+                "I'm really into chess and photography.",
+                r#"{"interest":"chess"}"#,
+            ),
+            (
+                "Genelde Python ve Docker kullanıyorum.",
+                r#"{"tools":"Python"}"#,
+            ),
+            (
+                "Benim adim Can, MERGEN adinda bir uygulama gelistiriyorum.",
+                r#"{"project":"MERGEN"}"#,
+            ),
+            (
+                "Arkadaşım Berk Go öğreniyor, ben ise projelerimde Rust kullanıyorum.",
+                r#"{"tools":"Rust"}"#,
+            ),
+            (
+                "Satranç oynamayı çok seviyorum",
+                r#"{"interest":"Satranç oynamayı"}"#,
+            ),
+        ] {
+            assert_eq!(parse(text, output).unwrap().len(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn plain_durable_facts_are_taken_word_for_word() {
+        const GOAL: &str = "Uzun vadeli hedefim";
+        for (text, label, value) in [
+            ("Sınavım 12 Ocak'ta.", DATES, "Sınavım 12 Ocak'ta"),
+            ("fizik sinavim 3 nisanda", DATES, ""),
+            (
+                "Fizik sinavim 3 Nisan'da, cok heyecanliyim",
+                DATES,
+                "Fizik sinavim 3 Nisan'da",
+            ),
+            (
+                "My chemistry exam is on March 4.",
+                DATES,
+                "chemistry exam is on March 4",
+            ),
+            (
+                "Vizelerim 14.04 tarihinde başlıyor",
+                DATES,
+                "Vizelerim 14.04 tarihinde başlıyor",
+            ),
+            (
+                "Ben makine mühendisliği okuyorum, bana kaynak öner.",
+                STUDY,
+                "makine mühendisliği",
+            ),
+            (
+                "Bilgisayar mühendisliği 3. sınıf öğrencisiyim",
+                STUDY,
+                "Bilgisayar mühendisliği 3. sınıf",
+            ),
+            (
+                "Projemin teslimi 5 Mayıs",
+                DATES,
+                "Projemin teslimi 5 Mayıs",
+            ),
+            ("I study computer science.", STUDY, "computer science"),
+            (
+                "Hedefim kendi atölyemi açmak.",
+                GOAL,
+                "kendi atölyemi açmak",
+            ),
+            ("Veri bilimci olmak istiyorum", GOAL, "Veri bilimci olmak"),
+            ("My goal is to run a marathon.", GOAL, "run a marathon"),
+            ("I want to become a pilot", GOAL, "become a pilot"),
+            ("En sevdiğim renk mavi.", FAVORITES, "En sevdiğim renk mavi"),
+            (
+                "My favorite color is blue",
+                FAVORITES,
+                "favorite color is blue",
+            ),
+            ("Kardeşimin adı Ali.", PEOPLE, "Kardeşim Ali"),
+            ("My sister's name is Ece.", PEOPLE, "sister Ece"),
+        ] {
+            let expected: &[_] = if value.is_empty() {
+                &[]
+            } else {
+                &[(label, value.to_owned())]
+            };
+            assert!(eligible(text), "{text}");
+            assert_eq!(statements(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn questions_guesses_and_noise_are_not_facts() {
+        for text in [
+            "Sınavım 12 Ocak'ta mı?",
+            "Sınavım 12 Ocak'ta, değil mi?",
+            "Sanırım sınavım 12 Ocak'ta",
+            "Arkadaşım sınavım 12 Ocak'ta dedi",
+            "Sınavım 12 Ocak'taydı",
+            "Sınavım çok kötü geçti",
+            "Kitap okuyorum şu an",
+            "Fizik kitabı okuyorum evde",
+            "Emin olmak istiyorum bundan",
+            "Bundan emin olmak istiyorum",
+            "Yardımcı olmak istiyorum",
+            "En sevdiğim renk ne",
+            "Kardeşimin adı neydi",
+            "Hocamın adı Prof. Kaya",
+            "Arkadaşımın adı bile yok",
+            "My sister's name is a secret I think",
+            "What is my favorite color",
+            "I study at night",
+            "Üç mavi dönmüş hep ters kalem",
+            "Bardak camın yanında duruyormuş",
+            "Bir iki üç",
+        ] {
+            assert!(
+                statements(text).is_empty(),
+                "{text}: {:?}",
+                statements(text)
+            );
+        }
+        assert!(!eligible("“Sınavım 12 Ocak'ta” cümlesini düzelt"));
+        assert!(!eligible("Farz et sınavım 12 Ocak'ta"));
+    }
+
+    #[test]
+    fn collected_facts_replace_only_the_same_subject() {
+        for (label, old, new, expected) in [
+            (
+                DATES,
+                "fizik sınavım 12 Ocak'ta, vizelerim 3 Nisan'da",
+                "Fizik sınavım 15 Ocak'ta",
+                "vizelerim 3 Nisan'da, Fizik sınavım 15 Ocak'ta",
+            ),
+            (
+                PEOPLE,
+                "kardeşim Ali",
+                "kardeşim Ece",
+                "kardeşim Ali, kardeşim Ece",
+            ),
+            (PEOPLE, "eşim Ali", "eşim Can", "eşim Can"),
+            (
+                FAVORITES,
+                "en sevdiğim renk mavi",
+                "en sevdiğim renk yeşil",
+                "en sevdiğim renk yeşil",
+            ),
+        ] {
+            assert_eq!(reconcile(label, old, new, ""), expected);
+        }
+        let mut dates = "olay0 1 Ocak'ta".to_owned();
+        for i in 1..40 {
+            dates = reconcile(DATES, &dates, &format!("olay{i} 1 Ocak'ta"), "");
+        }
+        assert!(dates.len() < 420 && dates.contains("olay39") && !dates.contains("olay0 "));
+    }
+
+    #[test]
+    fn new_tools_are_added_unless_the_user_names_what_goes() {
+        let tools = "Rust, Python";
+        for (prompt, value, expected) in [
+            (
+                "Artık Docker da kullanıyorum.",
+                "Docker",
+                "Rust, Python, Docker",
+            ),
+            (
+                "Artık Docker kullanıyorum.",
+                "Docker",
+                "Rust, Python, Docker",
+            ),
+            ("Docker da kullanıyorum", "Docker", "Rust, Python, Docker"),
+            (
+                "I now use Docker as well.",
+                "Docker",
+                "Rust, Python, Docker",
+            ),
+            ("Rust yerine Go kullanıyorum.", "Go", "Python, Go"),
+            ("I switched from Rust to Go.", "Go", "Python, Go"),
+            ("I use Go instead of Python.", "Go", "Rust, Go"),
+            ("Python'ı bıraktım, Go kullanıyorum.", "Go", "Rust, Go"),
+            ("I no longer use Rust, I use Go.", "Go", "Python, Go"),
+            ("Artık sadece Go kullanıyorum.", "Go", "Go"),
+            ("I only use Go.", "Go", "Go"),
+        ] {
+            assert_eq!(
+                reconcile("Kullandığım araçlar", tools, value, prompt),
+                expected,
+                "{prompt}"
+            );
+        }
+        assert_eq!(
+            reconcile("Kullandığım araçlar", "Rust", "Go", "I use Go instead."),
+            "Go"
+        );
+        assert_eq!(
+            direct("Artık Docker da kullanıyorum."),
+            Some(("Kullandığım araçlar", "Docker".into()))
+        );
+        assert!(direct("Adım adım.").is_none());
+        assert!(parse("Adım adım anlat, sonra özetle", r#"{"name":"adım"}"#)
+            .unwrap()
+            .is_empty());
     }
 }

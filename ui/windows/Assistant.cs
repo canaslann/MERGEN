@@ -21,6 +21,13 @@ static class Assistant {
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w,StringBuilder name,int size);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32")] static extern bool IsIconic(IntPtr w);
+    [DllImport("user32")] static extern bool ShowWindowAsync(IntPtr w,int command);
+    [DllImport("user32")] static extern uint SendInput(uint count,Key[] keys,int size);
+    [StructLayout(LayoutKind.Explicit,Size=40)] struct Key {
+        [FieldOffset(0)] public int Type;
+        [FieldOffset(8)] public ushort Code;
+        [FieldOffset(12)] public uint Flags;
+    }
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr w,out Rect r);
     [DllImport("user32")] static extern bool PrintWindow(IntPtr w,IntPtr dc,uint flags);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr w,out int id);
@@ -47,15 +54,15 @@ static class Assistant {
         public int index;
         public string label,role,identity;
         public double x,y,width,height;
-        public bool clickable,writable,scroll;
+        public bool clickable,writable,scroll,focused;
         internal AutomationElement element;
     }
-    static Target Inspect(IntPtr w) {
+    static Target Inspect(IntPtr w,bool titled=true) {
         if (!IsWindowVisible(w)||IsIconic(w)) return null;
         int cloak;
         if (DwmGetWindowAttribute(w,14,out cloak,4)==0 && cloak!=0) return null;
         var title=new StringBuilder(512);
-        if(GetWindowText(w,title,title.Capacity)==0) return null;
+        if(GetWindowText(w,title,title.Capacity)==0 && titled) return null;
         int pid;
         GetWindowThreadProcessId(w,out pid);
         using(var p=Process.GetProcessById(pid)){
@@ -71,10 +78,19 @@ static class Assistant {
         },IntPtr.Zero);
         return result;
     }
+    // The window and its process identify the target. A title changes with
+    // every tab, song or unsaved edit, so it proves nothing.
     static IntPtr Verify(Target t) {
         var w=new IntPtr(t.hwnd);
-        var now=Inspect(w);
-        if(now==null || t.pid!=now.pid || t.born!=now.born || t.title!=now.title || t.app!=now.app)
+        if(IsIconic(w)){
+            int owner;
+            GetWindowThreadProcessId(w,out owner);
+            if(owner!=t.pid)throw new Exception("changed");
+            ShowWindowAsync(w,9);
+            for(int i=0;i<20&&IsIconic(w);i++)Thread.Sleep(50);
+        }
+        var now=Inspect(w,false);
+        if(now==null || t.pid!=now.pid || t.born!=now.born || t.app!=now.app)
             throw new Exception("changed");
         return w;
     }
@@ -112,7 +128,7 @@ static class Assistant {
                 result.Add(new Item{index=result.Count,label=name,role=role,element=node,
                     identity=String.Join(".",node.GetRuntimeId())+"|"+role+"|"+name,
                     x=(b.Left-r.L)/width,y=(b.Top-r.T)/height,width=b.Width/width,height=b.Height/height,
-                    clickable=click,writable=edit,scroll=scroll});
+                    clickable=click,writable=edit,scroll=scroll,focused=c.HasKeyboardFocus});
             }catch(ElementNotAvailableException){}catch(InvalidOperationException){}
         }
         return result;
@@ -159,9 +175,30 @@ static class Assistant {
         if(SendMessageTimeout(child,0x201,new IntPtr(1),lp,2,800,out result)==IntPtr.Zero)throw new Exception("unknown");
         if(SendMessageTimeout(child,0x202,IntPtr.Zero,lp,2,800,out result)==IntPtr.Zero)throw new Exception("unknown");
     }
+    // Enter in a console would run the line, so consoles are left alone.
+    static object Enter(Request q,IntPtr w,Rect r){
+        if(new[]{"cmd","powershell","pwsh","windowsterminal","openconsole","conhost","wsl","mintty","putty","regedit"}.Contains(q.target.app.ToLowerInvariant()))
+            throw new Exception("blocked");
+        Activate(w);
+        if(!String.IsNullOrEmpty(q.identity)){
+            var item=Controls(w,r).SingleOrDefault(e=>e.identity==q.identity);
+            if(item==null)throw new Exception("changed");
+            item.element.SetFocus();
+            Thread.Sleep(80);
+        }
+        var focused=AutomationElement.FocusedElement;
+        if(focused==null||focused.Current.IsPassword)throw new Exception("blocked");
+        Verify(q.target);
+        if(GetForegroundWindow()!=w)throw new Exception("focus");
+        var keys=new[]{new Key{Type=1,Code=13},new Key{Type=1,Code=13,Flags=2}};
+        if(SendInput(2,keys,Marshal.SizeOf(typeof(Key)))!=2)throw new Exception("blocked");
+        Thread.Sleep(250);
+        return new{ok=true,verified=false};
+    }
     static object Act(Request q,IntPtr w,Rect r){
         if(q.kind=="focus"){Activate(w);return new{ok=true,verified=true};}
         if(q.kind=="point"||q.kind=="clickPoint"){Pointer(q,w,r);return new{ok=true,verified=false};}
+        if(q.kind=="enter")return Enter(q,w,r);
         var item=Controls(w,r).SingleOrDefault(e=>e.identity==q.identity);
         if(item==null)throw new Exception("changed");
         var node=item.element;

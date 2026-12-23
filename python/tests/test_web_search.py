@@ -125,10 +125,10 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(web.web_search(q + " haber")["lang"], "tr", q)
 
     @patch.object(web, "web_read")
-    def test_weather_needs_no_date(self, read):
-        read.return_value = """<a href="https://example.org" class='result-link'>Ankara hava durumu</a>
-        <td class='result-snippet'>Ankara için 5 günlük hava tahmini</td>"""
-        result = web.web_search("Ankara bugün hava nasıl")
+    def test_prices_need_no_date(self, read):
+        read.return_value = """<a href="https://example.org" class='result-link'>Ankara simit fiyatı</a>
+        <td class='result-snippet'>Ankara simit fiyatı 20 TL</td>"""
+        result = web.web_search("Ankara bugün simit fiyatı")
         self.assertEqual(len(result["items"]), 1)
         self.assertTrue(result["fresh"])
 

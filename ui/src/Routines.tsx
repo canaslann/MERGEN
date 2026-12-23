@@ -2,7 +2,8 @@ import {useEffect,useRef,useState} from 'react'
 import {AlarmClock,Check,Play,Plus,Trash2,X} from 'lucide-react'
 import {rpc,actionName} from './chat'
 import {fold} from './screenPlan'
-import type {Step} from './intent'
+import type {Step} from './intent.ts'
+import {targetOf} from './actions.ts'
 
 type Routine={id:string,title:string,prompt:string,steps?:Step[],due?:number,daily?:boolean,auto?:boolean}
 type Props={tr:boolean,blocked:boolean,close:()=>void,visible:boolean,last?:string,run:(q:string,steps?:Step[])=>Promise<string|undefined>}
@@ -12,13 +13,21 @@ function initial():Routine[]{
     return Array.isArray(rows)?rows.filter(row=>row&&typeof row.title==='string'&&typeof row.prompt==='string'&&row.prompt.trim()&&typeof row.id==='string'&&(!row.steps||validSteps(row.steps))&&(!row.due||Number.isFinite(row.due))).slice(0,50):[]
   }catch{return []}
 }
-const allowed=new Set(['openApp','closeApp','createText','createFolder','listFolder','readText','editText','copyDocument','moveDocument','terminalInfo','recycleDocument'])
+// Actions that are safe to start at a set time without anyone watching.
+const unattended=new Set(['openApp','webLink','openFolder','openSettings','volume','media'])
+const allowed=new Set([...unattended,'closeApp','createText','createFolder','listFolder','readText','editText','copyDocument','moveDocument','terminalInfo','recycleDocument',
+  'openDocument','windowAction','lockScreen','screenshot','typeText','systemInfo','musicSearch'])
+const places=['desktop','documents','downloads','pictures','music','videos']
 export function validSteps(steps:Step[]|undefined):steps is Step[]{
   return !!steps&&Array.isArray(steps)&&steps.length>0&&steps.length<=6&&steps.every(s=>s&&allowed.has(s.op)&&
-    Object.entries(s).every(([key,v])=>['op','app','command','path','to','content'].includes(key)?typeof v==='string':
-      ['desktop','append','unnamed','english'].includes(key)&&typeof v==='boolean')&&
-    (!['openApp','closeApp'].includes(s.op)||!!s.app?.trim()))
+    Object.entries(s).every(([key,v])=>['op','app','command','path','to','content','url','label'].includes(key)?typeof v==='string':
+      ['place','toPlace'].includes(key)?places.includes(String(v)):
+      key==='value'?Number.isInteger(v)&&Number(v)>=0&&Number(v)<=100:
+      ['desktop','append','unnamed','english','exact','folder'].includes(key)&&typeof v==='boolean')&&
+    (s.url===undefined||s.url.startsWith('https://'))&&
+    (!['openApp','closeApp','typeText'].includes(s.op)||!!s.app?.trim())&&(s.op!=='musicSearch'||!!s.content?.trim()))
 }
+const automatable=(steps?:Step[])=>!!steps?.length&&validSteps(steps)&&steps.every(s=>unattended.has(s.op))
 export function namedTask(input:string){
   const words=fold(input).replace(/[.!?]+$/,'')
   const name=words.match(/^(.+?) gorevini (?:calistir|baslat)$/)?.[1]||words.match(/^run task (.+)$/)?.[1]
@@ -77,7 +86,7 @@ export function Routines({tr,blocked,close,visible,last,run}:Props){
       next.setHours(at.getHours(),at.getMinutes(),0,0)
       if(next.getTime()<=Date.now())next.setDate(next.getDate()+1)
       if(!save(rows.map(r=>r===row?{...r,due:r.daily?next.getTime():undefined}:r)))return
-      if(row.auto===true&&row.steps?.length&&validSteps(row.steps)&&row.steps.every(s=>s.op==='openApp')&&Date.now()-row.due!<120000)void execute(row)
+      if(row.auto===true&&automatable(row.steps)&&Date.now()-row.due!<120000)void execute(row)
       else notify(row)
     },5000)
     return ()=>clearInterval(timer)
@@ -102,16 +111,16 @@ export function Routines({tr,blocked,close,visible,last,run}:Props){
       }}>
         <input placeholder={t('Görev adı','Task title')} maxLength={65} value={title} onChange={e=>name(e.target.value)}/>
         <textarea placeholder={t('Örn. Bugünün teknoloji haberlerini araştır','e.g. Research today’s tech news')} required maxLength={800} value={prompt} onChange={e=>{choose(undefined);automatic(false);type(e.target.value)}}/>
-        {steps?.map((s,i)=><small key={i}>{i+1}. {actionName(s.op,tr)} · {s.app||s.path||s.command}</small>)}
+        {steps?.map((s,i)=><small key={i}>{i+1}. {actionName(s.op,tr)} · {targetOf(s,tr)}</small>)}
         <label>{t('İsteğe bağlı zaman','Optional time')}<input type="datetime-local" value={due} onChange={e=>schedule(e.target.value)}/></label>
         {due&&<label><input type="checkbox" checked={daily} onChange={e=>repeat(e.target.checked)}/>{t('Her gün','Daily')}</label>}
-        {due&&steps?.every(s=>s.op==='openApp')&&<label><input type="checkbox" checked={auto} onChange={e=>automatic(e.target.checked)}/>{t('Uygulamaları saatinde otomatik aç','Open these apps automatically on time')}</label>}
+        {due&&automatable(steps)&&<label><input type="checkbox" checked={auto} onChange={e=>automatic(e.target.checked)}/>{t('Saati gelince otomatik çalıştır','Run automatically on time')}</label>}
         <button className="go" disabled={!prompt.trim()}><Check/>{t('Kaydet','Save')}</button>
       </form>
       <small role="status">{note}</small>
       {rows.map(row=><div key={row.id} className="chosen">
         <b>{row.title}</b><p>{row.prompt}</p>
-        {row.steps?.map((s,i)=><small key={i}>{i+1}. {actionName(s.op,tr)} · {s.app||s.path||s.command}</small>)}
+        {row.steps?.map((s,i)=><small key={i}>{i+1}. {actionName(s.op,tr)} · {targetOf(s,tr)}</small>)}
         <small>{tr?'“'+row.title+' görevini çalıştır”':'“Run task '+row.title+'”'}</small>
         {row.auto&&row.due&&<small>{t('Otomatik başlatma açık','Auto-start on')}</small>}
         {row.due&&<small>{new Date(row.due).toLocaleString(tr?'tr-TR':'en-US')} {row.daily?'↻':''}</small>}

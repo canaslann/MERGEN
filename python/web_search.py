@@ -115,10 +115,10 @@ def web_clean(value):
     return " ".join(plain.replace("<|", "< |").split())
 
 
-def web_read(endpoint, **params):
+def web_read(endpoint, wait=6, **params):
     url = endpoint + ("?" + urlparse.urlencode(params) if params else "")
     request = urlrequest.Request(url, headers={"User-Agent":"MERGEN/1.0 (desktop research assistant)"})
-    with urlrequest.urlopen(request, timeout=6) as response:
+    with urlrequest.urlopen(request, timeout=wait) as response:
         if response.status != 200:
             raise ValueError("Search unavailable")
         data = response.read(750001)
@@ -369,21 +369,233 @@ def web_passage(row, query):
                 page=True, date=article.date or row["date"])
 
 
+# Rates, weather and versions come straight from one dependable source. Ordinary
+# search results for these mix old pages, converters and different units.
+ASKING = set("""kac ne kadar nedir nasil hangi hangisi olan oldu olacak olur mi mu acaba peki lutfen bana soyle goster soyler misin
+    bugun bugunku simdi su an anda anki guncel en son yeni tam olarak ve ya da de ta te daki deki taki teki dan den tan ten
+    in un nin nun ye yi yu nda nde icin ile bir what whats is are the of in at for to how much many right now today todays current currently
+    latest newest please tell me show it like will be does do cost worth and there i a s""".split())
+CURRENCY = {"USD": ("dolar", "dolari", "dolarin", "usd", "dollar", "dollars"), "EUR": ("euro", "euronun", "euros", "avro", "eur"),
+            "GBP": ("sterlin", "sterlini", "gbp", "pound", "pounds")}
+SKY = ((0, "açık", "clear"), (2, "parçalı bulutlu", "partly cloudy"), (3, "kapalı", "overcast"), (48, "sisli", "foggy"),
+       (57, "çiseleyen yağmurlu", "drizzle"), (67, "yağmurlu", "rain"), (77, "kar yağışlı", "snow"), (82, "sağanak yağmurlu", "rain showers"),
+       (86, "kar sağanaklı", "snow showers"), (99, "gök gürültülü fırtınalı", "thunderstorm"))
+PRODUCTS = {"node": "nodejs", "node-js": "nodejs", "golang": "go", "postgres": "postgresql", "vuejs": "vue", "vue-js": "vue", "reactjs": "react",
+            "react-js": "react", "dotnet-core": "dotnet", "net-core": "dotnet"}
+
+
+def web_rest(query, *known):
+    """The words a source has to explain: everything but the known ones."""
+    skip = ASKING.union(*known)
+    return [w for w in re.findall(r"[^\W_]+", web_fold(query)) if w not in skip]
+
+
+def web_date(day):
+    return ".".join(reversed(day[:10].split("-")))
+
+
+def web_official(query, lang, answer, title, url, date, name):
+    return dict(query=query, day=web_now().date().isoformat(), fresh=True, lang=lang, direct=answer + (" [1]" if title else ""), official=name,
+                items=[dict(host=urlparse.urlsplit(url).hostname, title=title, url=url, page=True, date=date, text=answer)] if title else [])
+
+
+def web_first(main, backup, patience=4, limit=15):
+    """The main source if it answers soon, else the backup, else a late main."""
+    done = {}
+    ready = threading.Condition()
+
+    def run(name, work):
+        try:
+            value = work()
+        except Exception:
+            value = None
+        with ready:
+            done[name] = value
+            ready.notify_all()
+
+    for name, work in (("main", main), ("backup", backup)):
+        threading.Thread(target=run, args=(name, work), daemon=True).start()
+    with ready:
+        ready.wait_for(lambda: "main" in done, patience)
+        if not done.get("main"):
+            ready.wait_for(lambda: done.get("main") or done.get("backup") or len(done) == 2, limit - patience)
+        return done.get("main") or done.get("backup")
+
+
+def web_tcmb():
+    # This server has taken up to ten seconds for a nine kilobyte file.
+    root = ET.fromstring(web_read("https://www.tcmb.gov.tr/kurlar/today.xml", wait=14))
+    table = {row.get("CurrencyCode"): tuple(float(row.findtext(k)) / float(row.findtext("Unit")) for k in ("ForexBuying", "ForexSelling"))
+             for row in root.iter("Currency") if row.get("CurrencyCode") in CURRENCY}
+    return datetime.datetime.strptime(root.get("Tarih"), "%d.%m.%Y").date(), table
+
+
+def web_ecb():
+    data = json.loads(web_read("https://api.frankfurter.dev/v1/latest", base="TRY", symbols=",".join(CURRENCY)))
+    return datetime.date.fromisoformat(data["date"]), {code: (1 / value,) * 2 for code, value in data["rates"].items()}
+
+
+def web_rate(query, lang):
+    words = re.findall(r"[^\W_]+", web_fold(query))
+    codes = [code for code, names in CURRENCY.items() if any(w in names for w in words)]
+    names = {n for group in CURRENCY.values() for n in group}
+    amount = re.search(r"\d[\d.,]*", query)
+    rest = web_rest(query, names, "tl lira liradir turk try lirasi turkish kur kuru kurlari doviz rate exchange price fiyati eder ediyor yapar".split())
+    if not codes or any(not w.isdigit() for w in rest) or len(re.findall(r"\d[\d.,]*", query)) > 1:
+        return
+    if len(words) < 2:
+        return
+    tr = lang == "tr"
+    def money(value, places=2):
+        text = f"{value:,.{places}f}"
+        return text.translate(str.maketrans(",.", ".,")) if tr else text
+    try:
+        day, table = web_first(web_tcmb, web_ecb)
+        single = table[codes[0]][0] == table[codes[0]][1]
+        called = dict(USD="dolar", EUR="avro", GBP="sterlin") if tr else dict(USD="US dollar", EUR="euro", GBP="British pound")
+        lines = []
+        for code in codes:
+            buy, sell = table[code]
+            if single:
+                lines.append(f"1 {called[code]} yaklaşık {money(buy)} TL." if tr else f"1 {called[code]} is about {money(buy)} TRY.")
+                continue
+            lines.append(f"1 {called[code]}: alış {money(buy)} TL, satış {money(sell)} TL." if tr else
+                         f"1 {called[code]}: buying {money(buy)} TRY, selling {money(sell)} TRY.")
+        if amount and len(codes) == 1:
+            digits = amount[0].strip(".,")
+            # 1.500 and 1,500 are thousands, 12,5 and 12.5 are not.
+            digits = re.sub(r"[.,](?=\d{3}(?:\D|$))", "", digits).replace(",", ".")
+            value, (buy, sell) = float(digits), table[codes[0]]
+            shown = money(value, 0 if value == int(value) else 2)
+            if re.search(re.escape(amount[0]) + r"\s*(?:tl|try|₺|(?:turk )?lira)", query, re.I):
+                lines.insert(0, f"{shown} TL yaklaşık {money(value/sell)} {called[codes[0]]}." if tr else f"{shown} TRY is about {money(value/sell)} {codes[0]}.")
+            else:
+                lines.insert(0, f"{shown} {called[codes[0]]} yaklaşık {money(value*sell)} TL." if tr else f"{shown} {codes[0]} is about {money(value*sell)} TRY.")
+    except Exception:
+        return web_official(query, lang, "Döviz kuru kaynaklarına şu an ulaşamadım, bu yüzden kur söylemiyorum." if tr else
+                            "I could not reach the exchange rate sources, so I will not guess.", "", "", "", "Rate")
+    stamp = day.strftime("%d.%m.%Y")
+    if single:
+        lines.append(f"Avrupa Merkez Bankası'nın {stamp} tarihli kuru. Bankalarda ve serbest piyasada biraz farklı olabilir." if tr else
+                     f"European Central Bank rate of {stamp}. Banks and the open market can differ slightly.")
+        return web_official(query, lang, "\n\n".join(lines), "Frankfurter · Avrupa Merkez Bankası kurları" if tr else "Frankfurter · ECB rates", "https://frankfurter.dev/", day.isoformat(), "Rate")
+    lines.append(f"Merkez Bankası'nın {stamp} tarihli kuru. Bankalarda ve serbest piyasada biraz farklı olabilir." if tr else
+                 f"Turkish central bank rate of {stamp}. Banks and the open market can differ slightly.")
+    return web_official(query, lang, "\n\n".join(lines), "TCMB · Döviz kurları", "https://www.tcmb.gov.tr/kurlar/today.xml", day.isoformat(), "Rate")
+
+
+def web_weather(query, lang):
+    q = web_fold(query)
+    if not re.search(r"\b(hava|havalar|havasi|weather|forecast|yagmur|kar)\b", q) or re.search(r"\b(haber\w*|news|neden|why|kirlilig\w*|kalites\w*|quality)\b", q):
+        return
+    tr = lang == "tr"
+    known = """hava havalar havasi havalar durumu durum weather forecast sicaklik sicakligi temperature derece degrees yagmur yagacak yagiyor yagar kar rain snow
+        raining snowing yarin yarinki tomorrow tomorrows hafta haftalik haftasonu sonu bu week weekend this next gelecek onumuzdeki gunluk""".split()
+    rest = web_rest(query, known)
+    if re.search(r"\b(kar|yagmur)\b", q) and not re.search(r"\b(hava\w*|yagacak|yagiyor|yagar|weather)\b", q):
+        return
+    if not rest:
+        return web_official(query, lang, "Hangi şehrin hava durumuna bakayım?" if tr else "Which city should I check?", "", "", "", "Weather")
+    if len(rest) > 3:
+        return
+    # "Malatya'da", "Malatyada" and "Malatya" are the same place.
+    names = [" ".join(rest)]
+    short = re.sub(r"(?:daki|deki|taki|teki|nin|nun|da|de|ta|te|in|un)$", "", names[0])
+    for province in PROVINCES:
+        if short == web_fold(province) or names[0] == web_fold(province):
+            names = [province]
+            break
+    else:
+        if short != names[0] and len(short) > 2:
+            names.append(short)
+    try:
+        place = None
+        for name in names:
+            found = json.loads(web_read("https://geocoding-api.open-meteo.com/v1/search", name=name, count=5, language=lang, format="json")).get("results", [])
+            found = [p for p in found if web_fold(p["name"]).startswith(web_fold(name))]
+            if found:
+                place = max(found, key=lambda p: (tr and p.get("country_code") == "TR", p.get("population") or 0))
+                break
+        if not place:
+            return
+        data = json.loads(web_read("https://api.open-meteo.com/v1/forecast", latitude=place["latitude"], longitude=place["longitude"], timezone="auto",
+            forecast_days=7, current="temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
+            daily="weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"))
+        sky = lambda code: next(row[1 if tr else 2] for row in SKY if code <= row[0])
+        now, days = data["current"], data["daily"]
+        lines = []
+        def line(i, label):
+            high, low = round(days["temperature_2m_max"][i]), round(days["temperature_2m_min"][i])
+            wet = days["precipitation_probability_max"][i] or 0
+            return (f"{label}: {sky(days['weather_code'][i])}, en yüksek {high}°C, en düşük {low}°C, yağış ihtimali %{wet}." if tr else
+                    f"{label}: {sky(days['weather_code'][i])}, high {high}°C, low {low}°C, {wet}% chance of precipitation.")
+        week = re.search(r"\b(hafta\w*|week\w*)\b", q)
+        tomorrow = re.search(r"\b(yarin\w*|tomorrow\w*)\b", q)
+        if not tomorrow and not week:
+            lines.append((f"Şu an {round(now['temperature_2m'])}°C, {sky(now['weather_code'])}. Hissedilen {round(now['apparent_temperature'])}°C, rüzgâr {round(now['wind_speed_10m'])} km/sa." if tr else
+                          f"Now {round(now['temperature_2m'])}°C, {sky(now['weather_code'])}. Feels like {round(now['apparent_temperature'])}°C, wind {round(now['wind_speed_10m'])} km/h."))
+            lines.append(line(0, "Bugün" if tr else "Today"))
+        if not week:
+            lines.append(line(1, "Yarın" if tr else "Tomorrow"))
+        else:
+            weekend = re.search(r"\b(sonu|haftasonu|weekend)\b", q)
+            for i, day in enumerate(days["time"]):
+                weekday = datetime.date.fromisoformat(day).weekday()
+                if not weekend or weekday > 4:
+                    label = ("Pazartesi Salı Çarşamba Perşembe Cuma Cumartesi Pazar" if tr else "Monday Tuesday Wednesday Thursday Friday Saturday Sunday").split()[weekday]
+                    lines.append(line(i, label))
+    except Exception:
+        return web_official(query, lang, "Hava durumu kaynağına şu an ulaşamadım." if tr else "I could not reach the weather source.", "", "", "", "Weather")
+    where = place["name"] + ("" if place.get("country_code") == "TR" else ", " + place.get("country", ""))
+    return web_official(query, lang, where + "\n\n" + "\n\n".join(lines), "Open-Meteo · " + where, "https://open-meteo.com/", days["time"][0], "Weather")
+
+
+def web_version(query, lang):
+    q = web_fold(query)
+    if not re.search(r"\b(surum\w*|versiyon\w*|versions?|release)\b", q) or re.search(r"\d", q):
+        return
+    rest = web_rest(query, "surum surumu versiyon versiyonu version versions release released stable kararli cikti cikan numarasi programlama dili language".split())
+    if not 1 <= len(rest) <= 3:
+        return
+    name = "-".join(rest)
+    slug = PRODUCTS.get(name, name)
+    if not re.fullmatch(r"[a-z0-9-]{2,40}", slug):
+        return
+    today = web_now().date().isoformat()
+    try:
+        rows = [r for r in json.loads(web_read(f"https://endoflife.date/api/{slug}.json")) if r.get("latest") and r.get("releaseDate", "9") <= today]
+        if not rows:
+            return
+        newest = max(rows, key=lambda r: r["releaseDate"])
+        lasting = [r for r in rows if r.get("lts") is True or isinstance(r.get("lts"), str) and r["lts"] <= today]
+        lasting = max(lasting, key=lambda r: r["releaseDate"]) if lasting else None
+    except Exception:
+        return
+    tr = lang == "tr"
+    label = {"nodejs": "Node.js", "go": "Go", "php": "PHP", "ios": "iOS"}.get(slug, slug.replace("-", " ").title())
+    when = newest.get("latestReleaseDate") or newest["releaseDate"]
+    answer = (f"{label} için en güncel sürüm {newest['latest']} ({web_date(when)})." if tr else f"The latest {label} version is {newest['latest']} ({web_date(when)}).")
+    if lasting and lasting is not newest:
+        answer += f" Uzun destekli (LTS) sürüm {lasting['latest']}." if tr else f" The long-term support (LTS) version is {lasting['latest']}."
+    return web_official(query, lang, answer, "endoflife.date · " + label, "https://endoflife.date/" + slug, when[:10], "Version")
+
+
 def web_search(query, report=None):
     lang="tr" if re.search(r"[çğıöşüÇĞİÖŞÜ]",query) or re.search(r"\b(nedir|kimdir|kim|ne|nerede|nelerdir|hangi|kadar|haber|son|ve|için|ara|nerede|bilgi|ver)\b",query,re.I) else "en"
     if re.search(r"\b(bugun\w*|dun|son|guncel|arastir\w*|deprem\w*|olmus|oldu|sarsinti\w*)\b",web_fold(query)):
         lang="tr"
-    official=web_quake(query,lang)
-    if official is not None:
-        return official
+    for source in (web_quake, web_rate, web_weather, web_version):
+        official=source(query,lang)
+        if official is not None:
+            return official
     q=re.sub(r"(?i)\b(webde ara|internette ara|search the web for|web search|tell me about|what is|what are|who is|nedir|kimdir)\b"," ",query)
     q=re.sub(r"\b(araştır(?:ır mısın)?|arastir(?:ir misin)?|kontrol et|bir şey olmuş mu|olmuş mu|webde|internette)\b"," ",q,flags=re.I)
     q=" ".join(q.strip(" ?.").split())
     if not q:
         return {"items":[]}
     news=bool(web_day(query) or re.search(r"\b(news|latest|current|recent|guncel|haber\w*|son dakika|olmus|oldu|live|canli|now)\b",web_fold(query)))
-    # Weather pages rarely carry a publication date, so do not require one.
-    if re.search(r"\b(hava|weather|forecast)\b", web_fold(query)) and not re.search(r"\b(haber\w*|news)\b", web_fold(query)):
+    # Weather, price and version pages rarely carry a publication date.
+    if re.search(r"\b(hava|weather|forecast|fiyat\w*|prices?|surum\w*|versions?|mac\w*|skor\w*|score)\b", web_fold(query)) and not re.search(r"\b(haber\w*|news)\b", web_fold(query)):
         news=False
     jobs=[(web_duck,q,lang),(web_feed,q,lang,news)]
     if news:

@@ -30,17 +30,20 @@ def sdk():
 
 
 def icon():
-    image = Image.new("RGBA", (400, 400))
+    image = Image.new("RGBA", (1024, 1024))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((0, 0, 399, 399), 88, "#101114")
-    # Same facets as ui/mark.svg, inset on a dark Windows tile.
-    for color, points in [
-        ("#b9a5fe", [(1,31),(10,4),(20,16),(30,4),(39,31),(31,31),(27,17),
-                     (20,26),(13,17),(9,31)]),
-        ("#8264d1", [(10,4),(13,17),(9,31),(1,31)]),
-        ("#8264d1", [(30,4),(27,17),(31,31),(39,31)]),
-        ("#ebe5ff", [(20,16),(30,4),(27,17),(20,26)])]:
-        draw.polygon([(40+8*x,60+8*y) for x,y in points],fill=color)
+    draw.rounded_rectangle((0, 0, 1023, 1023), 230, "#0b0c0c")
+    # The two-crested wave of ui/mark.svg on a black Windows tile.
+    curves = [((3, 33), (8, 33), (9, 12), (14, 12)), ((14, 12), (19, 12), (18, 24), (20, 24)),
+              ((20, 24), (22, 24), (21, 12), (26, 12)), ((26, 12), (31, 12), (32, 33), (37, 33))]
+    for color, width, lift in [("#127e86", 60, 74), ("#33dccd", 96, 0)]:
+        for p in curves:
+            for i in range(161):
+                t = i / 160
+                w = ((1-t)**3, 3*t*(1-t)**2, 3*t*t*(1-t), t**3)
+                x = 112 + 20 * sum(k*q[0] for k, q in zip(w, p))
+                y = 72 - lift + 20 * sum(k*q[1] for k, q in zip(w, p))
+                draw.ellipse((x-width/2, y-width/2, x+width/2, y+width/2), fill=color)
     image.save(OUT / "mergen.ico", sizes=[(s,s) for s in (16,24,32,48,64,128,256)])
 
 
@@ -73,7 +76,8 @@ def build():
         "/win32icon:mergen.ico", "/out:MERGEN.exe", "/reference:System.Web.Extensions.dll", "/reference:Microsoft.CSharp.dll",
         "/reference:Microsoft.Web.WebView2.Core.dll", "/reference:Microsoft.Web.WebView2.WinForms.dll",
         *[f"/resource:{file},{name}" for name,file in resources.items()],
-        ROOT / "ui/windows/Program.cs", ROOT / "ui/windows/MainWindow.cs", ROOT / "ui/windows/DesktopApps.cs"
+        ROOT / "ui/windows/Program.cs", ROOT / "ui/windows/MainWindow.cs", ROOT / "ui/windows/DesktopApps.cs",
+        ROOT / "ui/windows/SystemActions.cs"
     ], cwd=OUT, check=True)
     # Windows locks a running image against replacement, but allows renaming.
     app = ROOT / "MERGEN.exe"

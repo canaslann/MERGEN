@@ -1,4 +1,14 @@
 use std::io;
+use std::sync::{mpsc::Receiver, Mutex, OnceLock};
+
+/// The desktop worker reads its pipe on another thread, so a cancel request
+/// arrives while a reply is still being written.
+static LINES: OnceLock<Mutex<Receiver<String>>> = OnceLock::new();
+
+#[allow(dead_code)] // Used by the desktop worker only.
+pub fn use_lines(lines: Receiver<String>) {
+    let _ = LINES.set(Mutex::new(lines));
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -12,6 +22,8 @@ pub enum Command {
     Remember,
     Automatic,
     Memories,
+    /// A sentence about the memory, answered by mergen_core::memory_commands.
+    Natural,
     Forget,
     Delete,
     Clear,
@@ -160,7 +172,7 @@ pub fn parse(text: &str) -> Option<Command> {
             | "hafizani goster"
             | "what do you know about me"
             | "what do you remember about me" => Some(Command::Memories),
-            _ => None,
+            _ => mergen_core::memory_commands::parse(text).map(|_| Command::Natural),
         };
     }
     COMMANDS
@@ -183,6 +195,15 @@ pub fn help() {
 }
 
 pub fn read_line(line: &mut String) -> io::Result<bool> {
+    if let Some(lines) = LINES.get() {
+        return Ok(match lines.lock().unwrap().recv() {
+            Ok(text) => {
+                line.push_str(&text);
+                true
+            }
+            Err(_) => false,
+        });
+    }
     #[cfg(windows)]
     {
         use std::io::IsTerminal;
@@ -366,6 +387,8 @@ mod tests {
         );
         assert_eq!(parse("Yeni sohbet başlat deyince ne oluyor?"), None);
         assert_eq!(parse("Delete my chats"), None);
+        assert_eq!(parse("Unutma, sınavım 12 Ocak'ta"), Some(Command::Natural));
+        assert_eq!(parse("How do computers remember things?"), None);
     }
 
     #[test]

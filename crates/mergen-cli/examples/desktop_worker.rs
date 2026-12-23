@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::{
     io::{self, Write},
     path::Path,
+    sync::atomic::{AtomicBool, Ordering},
     time::Instant,
 };
 
@@ -42,7 +43,49 @@ fn emit(value: Value) -> io::Result<()> {
     writeln!(out, "{value}")?;
     out.flush()
 }
+
+/// Set by the reader thread. The reply stops at its next piece of text while
+/// the loaded model stays ready.
+static CANCELED: AtomicBool = AtomicBool::new(false);
+/// Also set when the text so far should stay in the chat.
+static KEEP: AtomicBool = AtomicBool::new(false);
+
+fn canceled() -> bool {
+    CANCELED.load(Ordering::Relaxed)
+}
+
+fn read_requests() {
+    let (sender, lines) = std::sync::mpsc::channel();
+    session_input::use_lines(lines);
+    std::thread::spawn(move || {
+        for line in io::stdin().lines().map_while(std::result::Result::ok) {
+            // Only these short messages are looked at here.
+            let stop = (line.len() < 40)
+                .then(|| serde_json::from_str::<Value>(&line).ok())
+                .flatten()
+                .and_then(|v| v["op"].as_str().map(str::to_owned))
+                .filter(|op| op == "cancel" || op == "cut");
+            if let Some(op) = stop {
+                KEEP.store(op == "cut", Ordering::Relaxed);
+                CANCELED.store(true, Ordering::Relaxed);
+                continue;
+            }
+            // The shell sends the next request only after the last one ended.
+            CANCELED.store(false, Ordering::Relaxed);
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+}
+
 fn chunk(text: &str) -> io::Result<()> {
+    if canceled() {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "canceled"));
+    }
+    if text.is_empty() {
+        return Ok(());
+    }
     emit(json!({"text":text}))
 }
 
@@ -67,6 +110,21 @@ struct App {
     warmup: Option<std::thread::JoinHandle<Option<(Runtime, bool)>>>,
     vision: Option<mergen_core::ollama_engine::VisionRunner>,
     cpu_only: bool,
+    /// Set when the shared model could not load. Use the separate ones instead.
+    /// When the shared model last failed to load. It gets another chance later.
+    main_failed: Option<Instant>,
+}
+
+/// One model for all three roles. Without it each role has its own model.
+const MAIN: &str = "qwen-main";
+
+fn main_available(manager: &ModelManager) -> bool {
+    manager.snapshot().is_ok_and(|registry| {
+        registry
+            .models()
+            .get(MAIN)
+            .is_some_and(|m| matches!(m.status(), FileStatus::Available { .. }))
+    })
 }
 
 // The 4B weights alone occupy about 2.4 GiB. Avoid paging them through
@@ -150,19 +208,31 @@ impl App {
         }
     }
 
+    fn single(&self) -> bool {
+        self.main_failed
+            .is_none_or(|when| when.elapsed().as_secs() > 600)
+            && main_available(&self.manager)
+    }
+
     fn routed(&mut self, req: &Value) -> Result<&'static str> {
         let prompt = req["prompt"].as_str().unwrap_or("");
-        let available = self
-            .manager
-            .snapshot()?
-            .models()
-            .get("qwen-chat")
-            .is_some_and(|m| matches!(m.status(), FileStatus::Available { .. }));
+        let available = self.single()
+            || self
+                .manager
+                .snapshot()?
+                .models()
+                .get("qwen-chat")
+                .is_some_and(|m| matches!(m.status(), FileStatus::Available { .. }));
         if !available {
             return Ok("qwen-fast");
         }
         if route(req) == "qwen-chat" {
             return Ok("qwen-chat");
+        }
+        // Half a minute of silence would end a conversation. Aloud, the model
+        // thinks longer only when asked to go step by step.
+        if req["voice"] == true {
+            return Ok("qwen-fast");
         }
         if prompt.split_whitespace().count() >= 4 || prompt.contains(['=', '+', '*']) {
             self.collect_warmup();
@@ -190,6 +260,19 @@ impl App {
         evidence: &str,
     ) -> Result<(String, u64)> {
         self.collect_warmup();
+        if self.single() {
+            let mut answer = String::new();
+            let tokens = self.load("qwen-vision")?.conversation()?.answer_images(
+                prompt,
+                images,
+                evidence,
+                |part| {
+                    answer.push_str(part);
+                    Ok(())
+                },
+            )?;
+            return Ok((answer, tokens));
+        }
         if self.vision.is_none() {
             self.runtime = None;
             let registry = self.manager.snapshot()?;
@@ -210,7 +293,23 @@ impl App {
             .answer(prompt, images, evidence)?)
     }
 
-    fn load(&mut self, id: &str) -> Result<&Runtime> {
+    /// Prepare the model for a role. The shared model only switches between
+    /// quick and reasoned replies, so changing roles does not reload anything.
+    fn load(&mut self, role: &str) -> Result<&Runtime> {
+        let shared = matches!(role, "qwen-fast" | "qwen-chat" | "qwen-vision");
+        if shared && self.single() {
+            if self.load_id(MAIN).is_ok() {
+                let runtime = self.runtime.as_ref().unwrap();
+                runtime.set_reasoning(role == "qwen-chat");
+                return Ok(runtime);
+            }
+            self.main_failed = Some(Instant::now());
+            self.runtime = None;
+        }
+        self.load_id(role)
+    }
+
+    fn load_id(&mut self, id: &str) -> Result<&Runtime> {
         self.collect_warmup();
         self.vision = None;
         if self
@@ -272,7 +371,9 @@ impl App {
                 }
             }
             "load" => {
-                self.load(id)?;
+                // An explicit choice in the model manager also retries it.
+                self.main_failed = None;
+                self.load_id(id)?;
             }
             "unload" => {
                 self.vision = None;
@@ -377,10 +478,41 @@ impl App {
         Ok(res)
     }
 
+    /// "Bunu hatırla ...", "projemi unut", "hafızanda ne var?"
+    fn memory_reply(&mut self, req: &Value, prompt: &str) -> Result<Option<Value>> {
+        use mergen_core::memory_commands;
+        if req["files"].as_array().is_some_and(|f| !f.is_empty()) {
+            return Ok(None);
+        }
+        let Some(request) = memory_commands::parse(prompt) else {
+            return Ok(None);
+        };
+        if req["private"] == true {
+            self.chats = None;
+            chunk(&memory_commands::private_reply(&request))?;
+            return Ok(Some(
+                json!({"model":"qwen-fast","tokens":0,"ms":0,"first":0,"context":0,"unsaved":true}),
+            ));
+        }
+        let turn = self
+            .normal()?
+            .memory_turn(req["id"].as_i64(), prompt, &request)?;
+        let Some((text, meta)) = turn else {
+            return Ok(None);
+        };
+        chunk(&text)?;
+        Ok(Some(meta))
+    }
+
     fn chat(&mut self, req: &Value) -> Result<Value> {
         let prompt = req["prompt"].as_str().ok_or("prompt")?;
+        if let Some(reply) = self.memory_reply(req, prompt)? {
+            return Ok(reply);
+        }
         // Route conversational commands before any retrieval, inference or storage.
-        if let Some(command) = session_input::parse(prompt) {
+        let command = session_input::parse(prompt);
+        // A "memory" sentence that was about something else goes on as usual.
+        if let Some(command) = command.filter(|c| *c != session_input::Command::Natural) {
             use session_input::Command::*;
             let action = match command {
                 Private => "private",
@@ -400,11 +532,18 @@ impl App {
         if req["files"].as_array().is_some_and(|f| !f.is_empty()) {
             return self.document_turn(req, private, retain);
         }
+        if let Some(reply) = mergen_core::acknowledgement(prompt, private) {
+            chunk(reply)?;
+            return Ok(
+                json!({"model":"qwen-fast","tokens":0,"ms":0,"first":0,"context":0,"unsaved":true}),
+            );
+        }
         if !private && retain {
             self.normal()?;
         }
         let mut web_missed = false;
-        if !private && retain && web::enabled(req, prompt) {
+        // The web knows nothing about earlier conversations.
+        if !private && retain && recall::lookback(prompt).is_none() && web::enabled(req, prompt) {
             if let Some(result) = self.web_turn(req, prompt)? {
                 return Ok(result);
             }
@@ -414,6 +553,7 @@ impl App {
         self.load(model)?;
         let runtime = self.runtime.as_ref().unwrap();
         let mut session = runtime.conversation()?;
+        session.speak_replies(req["voice"] == true);
         let mut context = None;
         let mut before = Value::Null;
         if retain && !private {
@@ -466,17 +606,33 @@ impl App {
             session.record_local_reply(prompt, reply);
             0
         } else {
-            let tokens = session.send_with_context(
-                prompt,
+            let clean = (!retain).then(|| mergen_core::without_request(prompt));
+            let mut said = String::new();
+            let sent = session.send_with_context(
+                clean.as_ref().and_then(|c| c.as_deref()).unwrap_or(prompt),
                 context.as_ref().map_or(&[], |c| &c.memories[..]),
                 retain,
                 context.as_ref().and_then(|c| c.excerpt.as_deref()),
                 |part| {
-                    first.get_or_insert(timer.elapsed().as_millis());
-                    chunk(part)
+                    if !part.is_empty() {
+                        first.get_or_insert(timer.elapsed().as_millis());
+                    }
+                    chunk(part)?;
+                    said.push_str(part);
+                    Ok(())
                 },
-            )?;
-            tokens
+            );
+            match sent {
+                // The user spoke over the answer. Save what was heard, so the
+                // next question can refer to it.
+                Err(_) if canceled() && KEEP.load(Ordering::Relaxed) && !said.trim().is_empty() => {
+                    if retain {
+                        session.record_local_reply(prompt, said.trim());
+                    }
+                    0
+                }
+                other => other?,
+            }
         };
         let mut result = json!({"model":model,"tokens":tokens,"ms":timer.elapsed().as_millis(),"first":first,
             "context":session.turns(),"unsaved":!retain});
@@ -491,11 +647,22 @@ impl App {
                 c.action,
                 Some(&serde_json::to_string(&result)?),
             )?;
+            let (learned, waiting) = (chats.take_learned(), chats.unsaved());
             let db = chats.store.as_ref().ok_or("history")?;
             result["id"] = json!(db.active());
-            result["changed"] = json!(before != memories(db)?);
+            result["changed"] = json!(before != memories(db)? || learned);
+            if waiting != 0 {
+                result["saveDelayed"] = json!(true);
+            }
         }
         Ok(result)
+    }
+
+    fn speech(&mut self) -> Result<&mut assistant::Speech> {
+        if self.voice.is_none() {
+            self.voice = Some(assistant::Speech::start()?);
+        }
+        Ok(self.voice.as_mut().unwrap())
     }
 
     fn run(&mut self, req: &Value, op: &str) -> Result<Value> {
@@ -503,6 +670,19 @@ impl App {
             let prompt = req["prompt"].as_str().ok_or("history")?;
             let answer = req["answer"].as_str().ok_or("history")?;
             let mut meta = json!({"windows":true,"tokens":0,"ms":0,"first":0,"context":0});
+            // An answer the interface wrote itself. Nothing was done on the PC.
+            if req["plain"] == true {
+                meta["windows"] = json!(false);
+            }
+            // What each step did, so a reopened chat can show and undo it.
+            if req["actions"].as_array().is_some_and(|a| a.len() <= 50)
+                && req["actions"].to_string().len() <= 24_000
+            {
+                meta["actions"] = req["actions"].clone();
+            }
+            if req["undone"] == true {
+                meta["undone"] = json!(true);
+            }
             if req["private"] == true
                 || mergen_core::off_the_record(prompt)
                 || req["sensitive"] == true
@@ -532,45 +712,36 @@ impl App {
                     .manager
                     .snapshot()?
                     .models()
-                    .contains_key("qwen-vision") =>
+                    .contains_key("qwen-vision")
+                    && !self.single() =>
             {
                 let mut input = req.clone();
                 input["ocrOnly"] = json!(true);
                 return media::process(&input);
             }
-            "voiceEnd" => {
-                if self
-                    .voice
-                    .as_ref()
-                    .is_some_and(|v| req["capture"] == v.capture)
-                {
+            // The speech helper stays warm for the next sentence. The shell ends
+            // this process after a few idle minutes.
+            "voiceEnd" => return Ok(json!(true)),
+            "hear" | "dictate" | "speak" => {
+                let result = self.speech()?.request(op, req);
+                if matches!(&result, Err(e) if e.to_string() == "voiceMissing") {
                     self.voice = None;
-                }
-                return Ok(json!(true));
-            }
-            "dictate" if req["live"] == true => {
-                let capture = req["capture"]
-                    .as_str()
-                    .filter(|s| s.len() == 36)
-                    .ok_or("permission")?;
-                if !self.voice.as_ref().is_some_and(|v| v.capture == capture) {
-                    self.voice = Some(assistant::Speech::start(capture)?);
-                }
-                let result = self.voice.as_mut().unwrap().transcribe(req);
-                if result.is_err() {
-                    self.voice = None;
+                    // Without the local voice, the Windows voice still works.
+                    if op == "speak" {
+                        return assistant::run(self, req, op);
+                    }
                 }
                 return result;
             }
-            "extract" | "dictate" => return media::process(req),
+            "extract" => return media::process(req),
             "models" | "register" | "select" | "clear" | "remove" | "load" | "unload" => {
                 return self.models(req, op)
             }
             "files" | "addFile" | "dropFile" | "searchFile" | "askFile" => {
                 return self.docs(op, req["arg"].as_str().unwrap_or_default())
             }
-            "hermesPlan" | "screenPlan" => return hermes::plan(self, req),
-            "speak" | "screenList" | "screenRead" | "screenAct" | "screenVision" => {
+            "screenPlan" => return hermes::plan(self, req),
+            "screenList" | "screenRead" | "screenAct" | "screenVision" => {
                 return assistant::run(self, req, op)
             }
             "chat" => return self.chat(req),
@@ -681,16 +852,26 @@ fn main() -> Result<()> {
             std::thread::spawn(|| {
                 let cpu = low_vram();
                 let engine = OllamaEngine::start_with_cpu_only(".tools/ollama", cpu).ok()?;
+                let manager = ModelManager::new("data/engine-test");
                 let mut runtime = ModelRuntime::new(engine);
                 runtime
-                    .load(&ModelManager::new("data/engine-test"), Some("qwen-fast"))
+                    .load(
+                        &manager,
+                        Some(if main_available(&manager) {
+                            MAIN
+                        } else {
+                            "qwen-fast"
+                        }),
+                    )
                     .ok()?;
                 Some((runtime, cpu))
             })
         }),
         vision: None,
         cpu_only: false,
+        main_failed: None,
     };
+    read_requests();
     let mut line = String::new();
     while app.read(&mut line)? {
         let request: Value = serde_json::from_str(&line)?;
@@ -701,11 +882,13 @@ fn main() -> Result<()> {
             Err(err) => {
                 let reason = err.to_string();
                 let code = match reason.as_str() {
+                    _ if canceled() => "canceled",
                     "focus" | "blocked" | "unsupported" | "timeout" | "hermesMissing"
                     | "hermesFailed" => reason.as_str(),
-                    "changed" | "folder" | "permission" | "length" | "duplicate" | "history"
-                    | "invalidFile" | "emptyFile" | "ocrUnavailable" | "voiceMissing"
-                    | "noSpeech" | "fileQuestion" => reason.as_str(),
+                    "notFound" | "tooLarge" | "inUse" | "protected" | "changed" | "folder"
+                    | "permission" | "length" | "duplicate" | "history" | "invalidFile"
+                    | "emptyFile" | "ocrUnavailable" | "voiceMissing" | "noSpeech"
+                    | "fileQuestion" => reason.as_str(),
                     _ if reason.contains("çok uzun") => "length",
                     _ if op == "chat" || op == "load" => "engine",
                     _ => "operation",

@@ -1,6 +1,11 @@
 use mergen_core::permissions::Permissions;
 #[path = "windows.rs"]
 mod windows;
+#[path = "system.rs"]
+mod system;
+#[path = "agent.rs"]
+mod agent;
+use system::SETTINGS;
 
 #[derive(Default)]
 struct Gate {
@@ -38,7 +43,7 @@ impl Gate {
                 }
             }
         }
-        if windows::ACTIONS.contains(&op) && req["desktop"] == true && reply.is_none() {
+        if windows::ACTIONS.contains(&op) && windows::place(&req)?.is_some() && reply.is_none() {
             req["approvedRoot"] = json!(windows::root_for(policy, &req)?);
         }
         // An automatic search is optional. If web is off for the assistant,
@@ -59,17 +64,16 @@ impl Gate {
                 "hermes"
             }
             "screenList" | "screenRead" | "screenAct" | "screenVision" => "screen",
-            "hermesPlan" => "hermes",
+            // Planning changes nothing. Every step passes this gate by itself.
+            "actionPlan" => return agent::plan(app, &req, policy),
+            "compose" => return agent::compose(app, &req),
             "openApp" | "closeApp" => {
-                let name = req["app"].as_str().ok_or("permission")?;
-                if name.trim().is_empty()
-                    || name.len() > 256
-                    || name.contains(['/', '\\', ':', '"', '|', '<', '>'])
-                    || name.chars().any(char::is_control)
-                {
-                    return Err("permission".into());
-                }
+                system::app_name(&req)?;
                 "apps"
+            }
+            op if system::OPS.contains(&op) => {
+                system::check(&req, op)?;
+                system::tool(op)
             }
             "terminalInfo" if matches!(req["command"].as_str(), Some("hostname" | "whoami")) => {
                 "terminal"
@@ -85,15 +89,39 @@ impl Gate {
             }
             op if windows::ACTIONS.contains(&op) => "files",
             "paste" => "clipboard",
-            "webLink" => "web",
-            "dictate" => {
-                if let Some((key, start, secret)) = self.recording.take() {
-                    if req["capture"] == key && start.elapsed().as_secs() < 180 && secret == private
-                    {
-                        reply = Some(true);
-                    }
+            "webLink" => {
+                let url = req["url"].as_str().unwrap_or_default();
+                if !url.starts_with("https://")
+                    || url.len() > 2000
+                    || url.chars().any(|c| c.is_control() || c.is_whitespace())
+                {
+                    return Err("permission".into());
                 }
-                "microphone"
+                "web"
+            }
+            // One approval covers one open microphone, not every sentence. The
+            // block and stop switches still apply to each piece of audio.
+            "hear" | "dictate"
+                if self.recording.as_ref().is_some_and(|(key, start, secret)| {
+                    req["capture"] == *key
+                        && start.elapsed().as_secs() < 180
+                        && *secret == private
+                }) =>
+            {
+                let rules = policy.snapshot()?;
+                if rules["paused"] == true || rules["microphone"] == "block" {
+                    self.recording = None;
+                    return Err("permission".into());
+                }
+                if let Some(grant) = &mut self.recording {
+                    grant.1 = Instant::now();
+                }
+                return app.run(&req, op);
+            }
+            "hear" | "dictate" => "microphone",
+            "voiceEnd" => {
+                self.recording = None;
+                return Ok(json!(true));
             }
             "extractPath" => "files",
             "setPermission" => {
@@ -113,16 +141,22 @@ impl Gate {
             "chat"
                 if !private
                     && session_input::parse(prompt).is_none()
+                    && recall::lookback(prompt).is_none()
                     && web::enabled(&req, prompt) =>
             {
                 "web"
             }
             _ => return app.run(&req, op),
         };
-        if !policy.check(tool, op, reply, private)? {
-            if req["unnamed"] == true && matches!(op, "createFolder" | "createText") {
-                req["path"] = json!(windows::unnamed(policy, &req, op)?);
-            }
+        let allowed = policy.check(tool, op, reply, private)?;
+        // Pick the free name before asking or creating. A reply keeps it.
+        if reply.is_none()
+            && req["unnamed"] == true
+            && matches!(op, "createFolder" | "createText")
+        {
+            req["path"] = json!(windows::unnamed(policy, &req, op)?);
+        }
+        if !allowed {
             let description = json!(format!(
                 "{}\n{}{}{}",
                 req["approvedRoot"].as_str().unwrap_or(&policy.root()?),
@@ -154,14 +188,20 @@ impl Gate {
                 },
                 req["text"].as_str().unwrap_or("")
             ));
+            let system_detail = json!([&req["app"], &req["command"], &req["value"], &req["content"]]
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned).or(v.as_u64().map(|n| n.to_string())))
+                .collect::<Vec<_>>()
+                .join(" · "));
             let detail = match op {
                 "screenRead" | "screenAct" => &screen_detail,
                 "screenPlan" | "screenVision" => &req["prompt"],
-                "hermesPlan" => &req["prompt"],
                 op if windows::ACTIONS.contains(&op) => &description,
                 "openApp" | "closeApp" => &req["app"],
                 "terminalInfo" => &req["command"],
                 "webLink" => &req["url"],
+                "openFolder" | "openDocument" => &req["path"],
+                op if system::OPS.contains(&op) => &system_detail,
                 "extractPath" | "addFile" | "dropFile" => &req["arg"],
                 "attachment" | "extract" => &req["name"],
                 "chat" if tool == "web" => &req["prompt"],
@@ -173,7 +213,24 @@ impl Gate {
         }
         let id = if private { 0 } else { policy.last_id() };
         if matches!(op, "openApp" | "closeApp") {
-            return Ok(json!({"appAction":op,"name":req["app"],"ticket":id,"tr":req["tr"]==true}));
+            return Ok(
+                json!({"appAction":op,"name":req["app"],"ticket":id,"tr":req["tr"]==true,
+                "direct":policy.direct()?,"exact":req["exact"]==true}),
+            );
+        }
+        if system::OPS.contains(&op) {
+            let mut act = system::check(&req, op)?;
+            if matches!(op, "openFolder" | "openDocument" | "screenshot") {
+                act["path"] = match windows::opened(policy, &req, op) {
+                    Ok(path) => json!(path),
+                    Err(error) => {
+                        policy.finish(id, "failed")?;
+                        return Err(error);
+                    }
+                };
+            }
+            act["ticket"] = json!(id);
+            return Ok(act);
         }
         if op == "terminalInfo" {
             let result = windows::terminal(req["command"].as_str().ok_or("permission")?);
@@ -192,11 +249,8 @@ impl Gate {
             return Ok(json!({"external":req["url"],"ticket":id}));
         }
         if op == "microphone" {
-            if req["live"] == true {
-                if let Some(key) = req["capture"].as_str().filter(|s| s.len() == 36) {
-                    app.voice = assistant::Speech::start(key).ok();
-                }
-            }
+            // Start loading the speech models while the user begins to talk.
+            let _ = app.speech();
             self.recording = req["capture"]
                 .as_str()
                 .filter(|k| !k.is_empty())

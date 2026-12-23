@@ -19,6 +19,8 @@ static class Program
 
     [DllImport("user32.dll")]
     static extern bool SetProcessDPIAware();
+    [DllImport("shell32.dll")]
+    static extern void SHChangeNotify(int change, uint flags, IntPtr first, IntPtr second);
 
     // Load the packaged SDK before the JIT resolves the window's WebView2 types.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -30,6 +32,7 @@ static class Program
     static void Unpack()
     {
         var assembly = typeof(Program).Assembly;
+        bool updated = !Directory.Exists(Bundle);
         Directory.CreateDirectory(Path.Combine(Bundle, "web"));
         foreach (string resource in assembly.GetManifestResourceNames())
         {
@@ -43,6 +46,8 @@ static class Program
                     File.WriteAllBytes(file, content);
             }
         }
+        // Explorer keeps showing the icon of a replaced program until its cache is told.
+        if (updated && !Testing) SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
         AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs args)
         {
             var name = new AssemblyName(args.Name).Name;

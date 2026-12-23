@@ -50,7 +50,7 @@ function start() {
 
 const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store')
-  res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
   if (req.headers.host !== host) return res.writeHead(403).end()
   const file = files.get(req.url)
   if (req.method === 'GET' && file)

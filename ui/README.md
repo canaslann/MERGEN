@@ -2,18 +2,18 @@
 
 [Windows setup](../README.md#build-on-windows) · [Windows kurulumu](../docs/README.tr.md#kurulum)
 
-**Türkçe** — Proje klasöründeki `MERGEN.exe` dosyasına çift tıkla. Sağ üstteki
-**TR / EN** düğmeleri arayüz dilini değiştirir. Sol alttaki **Ayarlar** menüsünden
-mikrofonunu ve görünen adını seçebilirsin. MERGEN her mesajın dilini ayrı
+**Türkçe** — Proje klasöründeki `MERGEN.exe` dosyasına çift tıkla. Sol alttaki
+**Ayarlar** menüsünden arayüz dilini, temayı (Siyah, Grafit, Petrol, Gündüz),
+mikrofonunu ve görünen adını seçebilirsin. **Ctrl+K** sohbetleri, araçları ve komutları açar. MERGEN her mesajın dilini ayrı
 değerlendirir. Enter ile gönder, Shift+Enter ile yeni satır ekle.
 Uygulamadan çıkmak için pencereyi kapat. Model dosyalarına erişebilmesi için
 `MERGEN.exe` dosyasını proje klasöründe tut.
 
-**English** — Double-click `MERGEN.exe` in the project root. Switch menus
-instantly with **TR / EN** at the top right. Open **Settings** at the bottom
-left to choose your display name and microphone. MERGEN follows each
+**English** — Double-click `MERGEN.exe` in the project root. Open **Settings** at
+the bottom left to choose the menu language, theme (Black, Graphite, Petrol, Day),
+display name and microphone. MERGEN follows each
 message's language automatically. Enter sends, Shift+Enter inserts a line
-break and Ctrl+K searches saved chats. Close the window to exit.
+break and Ctrl+K finds chats, tools and commands. Close the window to exit.
 
 ## Windows desktop
 
@@ -67,12 +67,11 @@ in a read-only archive with an option to delete individual chats.
   Farklı yazılan eşdeğer değerler farklı görünebilir. Eşleşme bulunamaması
   ilgili bilginin belgede olmadığı anlamına gelmez.
 - **Ayarlar → Mikrofonu dene** aygıt adlarını ve ses düzeyini gösterir.
-  Sohbet kutusundaki mikrofonla en fazla 60 saniye dikte yapabilirsin.
+  Sohbet kutusundaki mikrofonla en fazla 10 dakika dikte yapabilirsin. Sözler konuşurken görünür.
   **Ctrl + Shift + Space** kaydı başlatır veya durdurur. **Esc** iptal eder.
   Duraklatılan süre sınıra dahil edilmez. MERGEN Türkçe ve İngilizce arasında
   otomatik seçim yapar. Ses yerel olarak işlenir ve metin imlecin olduğu
-  yere eklenir. Göndermeden önce düzenleyebilir, son dikteyi geri alabilir
-  veya algılama belirsizse diğer sonucu deneyebilirsin.
+  yere eklenir. Göndermeden önce düzenleyebilir veya son dikteyi geri alabilirsin.
 - **Model yöneticisi** kayıtlı modelleri ve bellek durumunu gösterir.
   Açılışta qwen-fast arka planda hazırlanır. MERGEN metinlerde qwen-fast veya qwen-chat, görsellerde qwen-vision kullanır.
   Yükleme sırasında 2.900 MiB boş ekran kartı belleği yoksa sohbet için işlemci kullanılır.
@@ -138,12 +137,11 @@ Values are compared as written, without currency, unit or date conversion.
 The default summary for labeled fields quotes table values directly. Custom
 questions and free text use selected passages and the local chat model.
 Use the separate Documents panel for shared indexing and unsaved questions.
-Dictation runs locally for up to 60 seconds of active recording.
+Dictation runs locally for up to 10 minutes and shows the words while you speak.
 Use **Ctrl + Shift + Space** to start or finish and **Esc** to cancel.
-Pause and resume from the composer. Detection compares Turkish and English
+Pause and resume from the composer. Turkish and English are recognized
 independently of the menus. Check the draft before sending. Undo restores
-the previous draft, and Alternative switches between readings if the language
-is uncertain and a second transcript is available.
+the previous draft.
 The desktop prepares qwen-fast on startup and automatically selects qwen-fast or qwen-chat per task.
 Image attachments use qwen-vision. Model switches can take several seconds.
 Project notes are bounded to about 316 UTF-8 bytes combined and may be shortened
@@ -151,7 +149,8 @@ when the context is full. They only apply to regular text chats.
 When the NVIDIA memory check reports less than 2,900 MiB free at model load,
 chat uses the CPU.
 Quick access in Settings enables minimize-to-tray and Ctrl+Alt+M while running.
-Read-aloud appears when WebView2 offers a matching local voice.
+Read-aloud uses the local voice and falls back to a Windows voice.
+Speech runs in a second worker, so it continues while the model writes.
 
 ## Development
 
@@ -182,10 +181,9 @@ Use `node test-desktop.mjs --compare` for the bilingual comparison table,
 filters, evidence view and saved results.
 From the repository root, run `python -X utf8 python/check_full_document.py`
 to verify intermediate summaries and progress on a synthetic 16-section file.
-The optional `--voice` check uses synthetic WAV fixtures in `target/desktop`.
-It expects `tr-test.wav` with a Turkish greeting containing “Merhaba” and
-`voice-test.wav` with an English sentence containing “local project”.
-It supplies audio directly to the recorder and does not access a physical mic.
+Close MERGEN and run `python -X utf8 python/check_speech.py` for recognition, turn taking,
+interruption, dictation and a whole spoken exchange. It speaks the test questions itself
+and never opens a microphone. `node test-voice.mjs` checks the voice interface alone.
 MERGEN.exe --smoke-test exercises the packaged window and model with
 an isolated profile and writes target/desktop-test.txt. The web preview
 remains a development harness with browser-local history and no privileged
@@ -219,16 +217,16 @@ public search and saved-source check. Python search tests use mocked responses.
 
 ### Windows actions
 
-The current typed message is parsed in src/intent.ts. Windows actions are executed serially in src/chat.ts. The desktop worker checks each operation and rechecks the permitted root. DesktopApps.cs resolves application names on the host. Recycle.cs is compiled beside the worker by windows/build.py and bundled with the release.
+The current typed message is parsed in src/intent.ts. Windows actions are executed serially in src/chat.ts. The desktop worker checks each operation and rechecks the permitted root. DesktopApps.cs resolves application names on the host. SystemActions.cs holds the fixed computer actions, such as volume, settings pages and screenshots. By default requests run without a question. The confirm policy critical asks before changes. Deletions go to the Recycle Bin, edits keep a copy in yedekler under the chat folder, and nothing is overwritten. Recycle.cs is compiled beside the worker by windows/build.py and bundled with the release.
 
-Run node --experimental-strip-types test-intent.mjs and node test-desktop.mjs from ui. The latter uses an isolated desktop directory and a simulated app host. From the repository root run python -X utf8 python/check_permissions.py after building the worker. Add --recycle after packaging to exercise the Windows Recycle Bin with a disposable file. CheckApps.cs and DesktopApps.cs compile together as a separate Windows test executable with Microsoft.CSharp.dll. Use an empty output directory for the transparent window fixture.
+Run node --experimental-strip-types test-intent.mjs, node test-actions.mjs and node test-desktop.mjs from ui. test-actions.mjs needs only the built worker, no browser or model. The latter uses an isolated desktop directory and a simulated app host. From the repository root run python -X utf8 python/check_permissions.py after building the worker. Add --recycle after packaging to exercise the Windows Recycle Bin with a disposable file. CheckApps.cs, DesktopApps.cs and SystemActions.cs compile together as a separate Windows test executable with Microsoft.CSharp.dll. Use an empty output directory for the transparent window fixture.
 
 ### Desktop assistant checks
 
 Build the Rust desktop worker and UI, then run `python ui/windows/build.py` from the root to compile and bundle the helper. The helper must be beside the worker. The app expects the project's local models and Hermes installation. Run each model test separately.
 
-- `python python/check_assistant.py` checks a disposable WinForms target, expired screen content, confirmation, rejection, pause, and generated Turkish and English audio.
-- In `ui`, `node test-assistant.mjs` drives the desktop protocol with Chrome, a temporary profile, a simulated microphone and app launcher, a real Windows helper, Whisper and local speech synthesis. Add `--model` to exercise Hermes control choice, visual inference and chat. The app launcher stays simulated.
+- `python python/check_assistant.py` checks a disposable WinForms target, expired screen content, confirmation, rejection and pause.
+- In `ui`, `node test-assistant.mjs` drives the desktop protocol with Chrome, a temporary profile, a simulated app launcher and a real Windows helper. Add `--model` to exercise Hermes control choice, visual inference and chat. The app launcher stays simulated.
 - `node test-desktop.mjs --hermes` checks the rest of the desktop UI and local task planning. Run `MERGEN.exe --smoke-test` from the root for the packaged WebView2 check.
 
 Window operations rely on Windows UI Automation and PrintWindow. Protected or minimized windows, elevated processes, and applications with custom rendering can provide incomplete controls or images. A successful invoke does not establish the semantic outcome of a click. The assistant refreshes the window and flags uncertain outcomes for review.

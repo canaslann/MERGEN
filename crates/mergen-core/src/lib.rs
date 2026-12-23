@@ -1,7 +1,14 @@
 //! Local commands shared by the CLI and future desktop clients.
 
+mod action_claims;
 mod auto_memory;
-pub use auto_memory::off_the_record;
+pub mod memory_commands;
+mod opt_out;
+mod reply_language;
+mod tokens;
+pub use auto_memory::{keys as folded_words, plain_facts};
+pub use opt_out::{acknowledgement, off_the_record, without_request};
+pub use tokens::estimate as estimate_tokens;
 pub mod history;
 pub mod lifecycle;
 pub mod model_manager;

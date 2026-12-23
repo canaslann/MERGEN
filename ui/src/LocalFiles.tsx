@@ -1,12 +1,16 @@
 import {useEffect,useState} from 'react'
 import {ArrowUp,FileText,Folder,RefreshCw,Search} from 'lucide-react'
-import {actionName,rpc} from './chat'
+import {actionName,directMode,rpc} from './chat'
+import {placeName} from './actions'
+import type {Place} from './intent'
 
 type Entry={name:string,folder:boolean,text:boolean,size:number}
+const places:Place[]=['desktop','documents','downloads','pictures','music','videos']
 type Edit='editText'|'recycleDocument'|'createText'|'createFolder'|'copyDocument'|'moveDocument'
 
 export function LocalFiles({tr,settings}:{tr:boolean,settings:()=>void}){
   const [root,setRoot]=useState('')
+  const [place,go]=useState<Place>('desktop')
   const [dir,setDir]=useState('')
   const [rows,setRows]=useState<Entry[]>([])
   const [query,filter]=useState('')
@@ -39,15 +43,17 @@ export function LocalFiles({tr,settings}:{tr:boolean,settings:()=>void}){
       show(errors[String(e)]||label('İşlem tamamlanamadı. Dosyayı ve yolu kontrol et.','Could not complete the operation. Check the file and path.'))
     }finally{wait(false)}
   }
-  async function list(path:string,scope=root){
-    const {entries}=await rpc<{entries:Entry[]}>({op:'listFolder',path,root:scope})
+  // A folder chosen in Permissions replaces the usual personal folders.
+  const at=(scope=root,where=place)=>scope?{root:scope}:{place:where}
+  async function list(path:string,scope=root,where=place){
+    const {entries}=await rpc<{entries:Entry[]}>({op:'listFolder',path,...at(scope,where)})
     reset();setDir(path)
     setRows(entries.sort((a,b)=>Number(b.folder)-Number(a.folder)||a.name.localeCompare(b.name,tr?'tr':'en',{numeric:true})))
   }
   useEffect(()=>{void run(async()=>{
     const policy=await rpc<{root:string}>({op:'permissions'})
     setRoot(policy.root)
-    if(policy.root)await list('',policy.root)
+    await list('',policy.root)
   })},[])
   function begin(op:Edit){
     name('');write('');view(undefined);show('');form(op)
@@ -56,7 +62,7 @@ export function LocalFiles({tr,settings}:{tr:boolean,settings:()=>void}){
   async function submit(){
     if(!edit)return
     const path=transfer||edit==='editText'||edit==='recycleDocument'?relative(selected!.name):relative(target)
-    await rpc({op:edit,path,root,to:transfer?target:undefined,content:edit==='createText'||edit==='editText'?content:undefined,before:edit==='editText'?preview:undefined})
+    await rpc({op:edit,path,...at(),to:transfer?target:undefined,content:edit==='createText'||edit==='editText'?content:undefined,before:edit==='editText'?preview:undefined})
     const done=label('Tamamlandı','Completed')+' · '+(transfer?target:path)
     const policy=await rpc<{files:string}>({op:'permissions'})
     reset()
@@ -66,12 +72,14 @@ export function LocalFiles({tr,settings}:{tr:boolean,settings:()=>void}){
   }
   return <section className="localFiles">
     <div className="filePath">
-      <Folder/><span>{root?root.replace(/^\\\\\?\\/,'')+(dir?' / '+dir:''):label('Önce Araçlar ve Yetkiler bölümünden bir klasör seç.','Choose a folder in Tools and permissions first.')}</span>
-      <button onClick={settings} disabled={busy}>{label('Ayarlar','Settings')}</button>
+      <Folder/><span>{(root?root.replace(/^\\\\\?\\/,''):placeName(place,tr))+(dir?' / '+dir:'')}</span>
+      <button onClick={settings} disabled={busy}>{label('İzinler','Permissions')}</button>
     </div>
     {busy&&<p role="status">{label('İşleniyor…','Working…')}</p>}
     {message&&<p role="status">{message}</p>}
-    {root&&<fieldset disabled={busy}>
+    {!root&&<div className="matchFilters" role="group" aria-label={label('Konum','Location')}>{places.map(p=><button key={p} disabled={busy} aria-pressed={p===place}
+      onClick={()=>{go(p);void run(()=>list('','',p))}}>{placeName(p,tr)}</button>)}</div>}
+    {<fieldset disabled={busy}>
       <div className="fileBar">
         <button className="icon" aria-label={label('Üst klasör','Parent folder')} disabled={!dir} onClick={()=>void run(()=>list(dir.split('/').slice(0,-1).join('/')))}><ArrowUp/></button>
         <button className="icon" aria-label={label('Listeyi yenile','Refresh list')} onClick={()=>void run(()=>list(dir))}><RefreshCw/></button>
@@ -87,7 +95,7 @@ export function LocalFiles({tr,settings}:{tr:boolean,settings:()=>void}){
         </button>)}</div>
         {!busy&&!matched.length&&!message&&<p>{label('Gösterilecek belge veya klasör yok.','No matching documents or folders.')}</p>}
         {selected&&<div className="fileBar">
-          {selected.text&&<button className="soft" onClick={()=>void run(async()=>view((await rpc<{content:string}>({op:'readText',root,path:relative(selected.name)})).content))}>{label('Önizle','Preview')}</button>}
+          {selected.text&&<button className="soft" onClick={()=>void run(async()=>view((await rpc<{content:string}>({op:'readText',...at(),path:relative(selected.name)})).content))}>{label('Önizle','Preview')}</button>}
           {preview!==undefined&&<button onClick={()=>{write(preview);form('editText')}}>{label('Düzenle','Edit')}</button>}
           <button onClick={()=>form('recycleDocument')}>{label('Geri dönüşüme taşı','Recycle')}</button>
           <button onClick={()=>begin('copyDocument')}>{label('Kopyala','Copy')}</button>
@@ -97,12 +105,12 @@ export function LocalFiles({tr,settings}:{tr:boolean,settings:()=>void}){
       </>}
       {edit&&<form onSubmit={e=>{e.preventDefault();void run(submit)}}>
         <strong>{actionName(edit,tr)}{(transfer||edit==='editText'||edit==='recycleDocument')&&' · '+relative(selected!.name)}</strong>
-        {edit!=='editText'&&edit!=='recycleDocument'&&<label>{transfer?label('İzinli klasöre göre hedef yol','Destination relative to the allowed folder'):label('Ad','Name')}
+        {edit!=='editText'&&edit!=='recycleDocument'&&<label>{transfer?label('Bu klasöre göre hedef yol','Destination within this folder'):label('Ad','Name')}
           <input autoFocus required value={target} onChange={e=>name(e.target.value)} placeholder={transfer?'Arşiv/'+selected!.name:edit==='createText'?'notlar.txt':'Arşiv'}/>
         </label>}
         {(edit==='createText'||edit==='editText')&&<textarea rows={6} aria-label={label('Dosya içeriği','File content')} value={content} onChange={e=>write(e.target.value)}/>}
-        <small>{edit==='editText'?label('Onaylarsan mevcut içerik değişir.','Approval replaces the current contents.'):edit==='recycleDocument'?label('Dosya Geri Dönüşüm Kutusu’na taşınacak.','The file will be moved to the Recycle Bin.'):label('Mevcut dosyalar korunur. Metin biçimleri TXT, MD, CSV.','Existing files are preserved. Text formats include TXT, MD, CSV.')}</small>
-        <div className="buttons"><button type="button" onClick={reset}>{label('Vazgeç','Cancel')}</button><button className="primary" disabled={edit==='editText'?preview===content:edit!=='recycleDocument'&&!target.trim()}>{label('Onaya gönder','Review')}</button></div>
+        <small>{edit==='editText'?label('Önceki hâli yedeklenir.','The previous version is backed up.'):edit==='recycleDocument'?label('Dosya Geri Dönüşüm Kutusu’na taşınacak.','The file will be moved to the Recycle Bin.'):label('Mevcut dosyalar korunur. Metin biçimleri TXT, MD, CSV.','Existing files are preserved. Text formats include TXT, MD, CSV.')}</small>
+        <div className="buttons"><button type="button" onClick={reset}>{label('Vazgeç','Cancel')}</button><button className="primary" disabled={edit==='editText'?preview===content:edit!=='recycleDocument'&&!target.trim()}>{directMode()?label('Uygula','Apply'):label('Onaya gönder','Review')}</button></div>
       </form>}
     </fieldset>}
     {busy&&<button className="danger" onClick={()=>window.dispatchEvent(new Event('mergen-emergency'))}>{label('Tüm araçları durdur','Stop all tools')}</button>}

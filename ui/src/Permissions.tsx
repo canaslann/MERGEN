@@ -1,10 +1,12 @@
-﻿import {useEffect,useState} from 'react'
+import {useEffect,useState} from 'react'
+import {OctagonX,Power,ShieldQuestion,Zap} from 'lucide-react'
 import {stopTools,rpc,toolName,actionName} from './chat'
 
-const tools=['web','files','microphone','clipboard','apps','terminal','hermes','screen'] as const
-type Policy=Record<typeof tools[number],string>&{paused:boolean,root:string,history:[number,string,string,string,string][]}
+const tools=['apps','files','screen','web','microphone','clipboard','terminal','hermes'] as const
+type Policy=Record<typeof tools[number],string>&{paused:boolean,confirm?:string,root:string,history:[number,string,string,string,string][]}
 
 export function Permissions({tr}:{tr:boolean}){
+  const t=(a:string,b:string)=>tr?a:b
   const [data,set]=useState<Policy>()
   const [busy,wait]=useState(false)
   const [error,warn]=useState(false)
@@ -15,7 +17,7 @@ export function Permissions({tr}:{tr:boolean}){
       else if(tool)await rpc({op:'setPermission',tool,mode})
       const next=await rpc<Policy>({op:'permissions'})
       set(next)
-      window.dispatchEvent(new CustomEvent('mergen-policy',{detail:next.paused}))
+      window.dispatchEvent(new CustomEvent('mergen-policy',{detail:next}))
       warn(false)
     }catch{warn(true)}finally{wait(false)}
   }
@@ -31,33 +33,41 @@ export function Permissions({tr}:{tr:boolean}){
       if(root)await update('root',root)
     }catch{warn(true)}
   }
-  const labels:Record<string,string>=tr?{ok:'Tamamlandı',failed:'Başarısız',stopped:'Kesildi',scope:'Klasör dışında',allow:'Her zaman izin ver',ask:'Her seferinde sor',block:'Engelle',cancel:'Reddedildi',once:'Bir kez izin verildi'}:{ok:'Completed',failed:'Failed',stopped:'Interrupted',scope:'Outside folder',allow:'Always allow',ask:'Ask every time',block:'Block',cancel:'Denied',once:'Allowed once'}
-  return <details className="permissions">
-    <summary>{tr?'Araçlar ve Yetkiler':'Tools and permissions'}</summary>
-    {error&&<p role="alert">{tr?'İzinlere erişilemedi.':'Cannot access permissions.'}</p>}
+  const labels:Record<string,string>=tr?{ok:'Tamamlandı',failed:'Başarısız',stopped:'Kesildi',scope:'Klasör dışında',allow:'Açık',ask:'Her seferinde sor',block:'Kapalı',cancel:'Reddedildi',once:'Bir kez izin verildi'}:{ok:'Completed',failed:'Failed',stopped:'Interrupted',scope:'Outside folder',allow:'On',ask:'Ask every time',block:'Off',cancel:'Denied',once:'Allowed once'}
+  const hints:Record<string,string>=tr?{apps:'Aç, kapat, öne getir',files:'Oluştur, taşı, düzenle, geri dönüşüme gönder',screen:'Pencereleri oku, tıkla, yaz',web:'Ara ve bağlantı aç',microphone:'Dikte ve sesli sohbet',clipboard:'Kopyala ve yapıştır',terminal:'Bilgisayar ve kullanıcı adı',hermes:'Çok adımlı görevleri planla'}:
+    {apps:'Open, close, focus',files:'Create, move, edit, recycle',screen:'Read windows, click, type',web:'Search and open links',microphone:'Dictation and voice chat',clipboard:'Copy and paste',terminal:'Computer and user name',hermes:'Plan multi-step tasks'}
+  const direct=data?.confirm!=='critical'
+  return <div className="permissions">
+    {error&&<p role="alert">{t('İzinlere erişilemedi. MERGEN’i yeniden başlatıp tekrar dene.','Cannot read permissions. Restart MERGEN and try again.')}</p>}
     {data&&<>
-      <button disabled={busy} className={data.paused?'':'danger'} onClick={()=>update('paused',data.paused?'no':'yes')}>
-        {data.paused?(tr?'Araçları etkinleştir':'Enable tools'):(tr?'Tüm araçları durdur':'Stop all tools')}
-      </button>
-      <small>{tr?'Ctrl+Shift+X etkin yanıtı ve kaydı da keser. Kapatma her zaman onay ister. Terminal yalnızca hostname ve whoami çalıştırır.':'Ctrl+Shift+X also cancels replies and recording. Closing an app always requires confirmation. Terminal only supports hostname and whoami.'}</small>
-      <section className="scope">
-        <b>{tr?'İzinli dosya klasörü':'Allowed file folder'}</b>
-        <small>{data.root?data.root.replace(/^\\\\\?\\/,''):(tr?'Klasör sınırı yok':'No folder restriction')}</small>
-        <button disabled={busy} onClick={choose}>{tr?'Klasör seç':'Choose folder'}</button>
-        {data.root&&<><button disabled={busy} onClick={()=>{if(confirm(tr?'Klasör sınırı kaldırılsın mı?':'Remove folder restriction?'))void update('root','')}}>{tr?'Sınırı kaldır':'Remove limit'}</button>
-        <small>{tr?'Yeni dosyaları Dosya ekle ile seç. Alt klasörler dahil. Önceki kopyalar korunur.':'Use Attach for new files. Subfolders are included. Existing copies remain available.'}</small></>}
-      </section>
-      {tools.map(tool=><label key={tool} className="setting">{toolName(tool,tr)}
+      <div className="modes" role="group" aria-label={t('Çalışma biçimi','How Mergen acts')}>
+        <button disabled={busy} aria-pressed={direct} onClick={()=>update('confirm','direct')}><Zap/><b>{t('Doğrudan yap','Act directly')}</b>
+          <span>{t('Ne istersen sormadan yapar. Yaptığını “geri al” diyerek geri alabilirsin.','Does what you ask without a prompt. Say “undo” to reverse it.')}</span></button>
+        <button disabled={busy} aria-pressed={!direct} onClick={()=>update('confirm','critical')}><ShieldQuestion/><b>{t('Önce sor','Ask first')}</b>
+          <span>{t('Kapatma, silme ve değiştirme gibi işlemlerden önce onay ister.','Confirms before closing, deleting or changing things.')}</span></button>
+      </div>
+      <p>{t('Silinen dosyalar Geri Dönüşüm Kutusu’na gider, düzenlenen dosyanın yedeği alınır ve var olan bir dosyanın üzerine yazılmaz.','Deleted files go to the Recycle Bin, edited files are backed up and existing files are never overwritten.')}</p>
+      {tools.map(tool=><label key={tool} className="setting"><span>{toolName(tool,tr)}<small>{hints[tool]}</small></span>
         <select disabled={busy} value={data[tool]} onChange={e=>update(tool,e.target.value)}>
           {['allow','ask','block'].map(mode=><option key={mode} value={mode}>{labels[mode]}</option>)}
         </select>
       </label>)}
-      <button disabled={busy} onClick={()=>{if(confirm(tr?'İzinler sıfırlansın ve klasör sınırı kaldırılsın mı?':'Reset permissions and clear the folder restriction?'))void update('reset')}}>{tr?'İzinleri sıfırla':'Reset permissions'}</button>
+      <section className="setting scope">
+        <span>{t('Dosya erişimi','File access')}<small>{data.root?data.root.replace(/^\\\\\?\\/,''):t('Masaüstü, Belgeler, İndirilenler, Resimler, Müzik ve Videolar','Desktop, Documents, Downloads, Pictures, Music and Videos')}</small></span>
+        {data.root&&<button disabled={busy} onClick={()=>void update('root','')}>{t('Sınırı kaldır','Remove limit')}</button>}
+        <button disabled={busy} onClick={choose}>{t('Tek klasörle sınırla','Limit to one folder')}</button>
+      </section>
       <details onToggle={e=>{if(e.currentTarget.open)void update()}}>
-        <summary>{tr?'İşlem geçmişi':'Activity history'}</summary>
-        {data.history.map(([stamp,tool,action,outcome,status],i)=><p key={i}>{toolName(tool,tr)} · {actionName(action,tr)}<small>{new Date(stamp*1000).toLocaleString()} · {labels[outcome]}{status&&' · '+labels[status]}</small></p>)}
-        {!data.history.length&&<small>{tr?'Kayıt yok':'No records'}</small>}
+        <summary>{t('Son işlemler','Recent activity')}</summary>
+        {data.history.map(([stamp,tool,action,outcome,status],i)=><p key={i}>{actionName(action,tr)}<small>{toolName(tool,tr)}, {labels[status]||labels[outcome]}, {new Date(stamp*1000).toLocaleString(tr?'tr-TR':'en-US',{dateStyle:'medium',timeStyle:'short'})}</small></p>)}
+        {!data.history.length&&<p>{t('Henüz işlem yok.','Nothing yet.')}</p>}
       </details>
+      <div className="buttons">
+        <button disabled={busy} onClick={()=>{if(confirm(t('İzinler ilk haline dönsün mü?','Restore default permissions?')))void update('reset')}}>{t('Varsayılana dön','Restore defaults')}</button>
+        <button disabled={busy} className={data.paused?'primary':'danger'} onClick={()=>update('paused',data.paused?'no':'yes')}>
+          {data.paused?<Power/>:<OctagonX/>}{data.paused?t('Araçları aç','Turn tools on'):t('Her şeyi durdur','Stop everything')}
+        </button>
+      </div>
     </>}
-  </details>
+  </div>
 }

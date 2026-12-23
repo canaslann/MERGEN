@@ -16,8 +16,8 @@ def check(home):
     inside.write_text("Document permission test 4521", encoding="utf8")
     outside = home / "outside.md"
     outside.write_text("not authorized", encoding="utf8")
-    env = dict(os.environ, MERGEN_CHAT_HOME=str(home), MERGEN_DESKTOP=str(home))
-    exe = ROOT / "target/release/examples/desktop_worker.exe"
+    env = dict(os.environ, MERGEN_CHAT_HOME=str(home), MERGEN_DESKTOP=str(home), MERGEN_PRELOAD="0")
+    exe = ROOT / ("target/release/examples/desktop_worker" + (".exe" if os.name == "nt" else ""))
     with subprocess.Popen([exe], cwd=ROOT, env=env, text=True, encoding="utf8",
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
         def send(op, error=None, **params):
@@ -31,6 +31,18 @@ def check(home):
         def mode(tool, mode):
             return send("setPermission", tool=tool, mode=mode)
 
+        # Requests run directly by default. Nothing is asked, limits still apply.
+        assert send("permissions")["confirm"] == "direct"
+        send("createFolder", desktop=True, path="direct")
+        assert (home / "direct").is_dir()
+        assert send("closeApp", app="Spotify")["direct"] is True
+        assert send("volume", command="set", value=30)["act"] == "volume"
+        for bad in [dict(op="volume", command="set", value=900), dict(op="openSettings", command="ms-settings:about"),
+                    dict(op="typeText", app="cmd", content="dir\n"), dict(op="windowAction", command="minimize", app="C:/a.exe"),
+                    dict(op="webLink", url="file:///C:/Windows"), dict(op="webLink", url="http://example.org")]:
+            send(bad.pop("op"), "permission", **bad)
+        # Everything below asks before a change.
+        assert mode("confirm", "critical")["confirm"] == "critical"
         send("listFolder", "folder", root="", path="")
         root = mode("root", str(folder))["root"]
         send("createFolder", "folder", desktop=True, path="escape")

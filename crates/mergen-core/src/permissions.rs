@@ -48,10 +48,16 @@ impl Permissions {
         }
         Ok(())
     }
+    /// `direct` runs what the user asked for. `critical` also asks before every
+    /// change to files, windows and apps.
+    pub fn direct(&self) -> Result<bool> {
+        Ok(self.mode("confirm")? != "critical")
+    }
     fn mode(&self, tool: &str) -> Result<String> {
         let default = match tool {
             "paused" => "no",
-            "terminal" => "ask",
+            "confirm" => "direct",
+            "terminal" if !self.direct()? => "ask",
             _ if TOOLS.contains(&tool) => "allow",
             _ => return Err("permission".into()),
         };
@@ -78,6 +84,7 @@ impl Permissions {
                 .execute("DELETE FROM policy WHERE tool!='paused'", [])?;
         } else {
             if !(tool == "paused" && matches!(mode, "yes" | "no")
+                || tool == "confirm" && matches!(mode, "direct" | "critical")
                 || TOOLS.contains(&tool) && matches!(mode, "allow" | "ask" | "block"))
             {
                 return Err("permission".into());
@@ -90,7 +97,8 @@ impl Permissions {
         Ok(())
     }
     pub fn snapshot(&self) -> Result<Value> {
-        let mut result = json!({"root":self.root()?,"paused":self.mode("paused")?!="no"});
+        let mut result = json!({"root":self.root()?,"paused":self.mode("paused")?!="no",
+            "confirm":self.mode("confirm")?});
         for tool in TOOLS {
             result[tool] = json!(self.mode(tool)?);
         }
@@ -126,19 +134,26 @@ impl Permissions {
         } else if self.mode("paused")? != "no" || mode == "block" {
             "block"
         } else if mode == "ask"
-            || matches!(
-                action,
-                "screenAct"
-                    | "editText"
-                    | "recycleDocument"
-                    | "closeApp"
-                    | "dropFile"
-                    | "createText"
-                    | "createFolder"
-                    | "copyDocument"
-                    | "moveDocument"
-            )
-            || tool == "terminal"
+            || !self.direct()?
+                && (tool == "terminal"
+                    || matches!(
+                        action,
+                        "screenAct"
+                            | "editText"
+                            | "recycleDocument"
+                            | "restoreBackup"
+                            | "undoCreate"
+                            | "closeApp"
+                            | "typeText"
+                            | "dropFile"
+                            | "createText"
+                            | "createFolder"
+                            | "copyDocument"
+                            | "moveDocument"
+                            | "restoreDeleted"
+                            | "power"
+                            | "emptyBin"
+                    ))
         {
             if reply != Some(true) {
                 return Ok(false);
@@ -202,8 +217,34 @@ mod tests {
         assert!(p.root().unwrap().is_empty());
     }
     #[test]
-    fn launches_are_direct_but_close_remains_critical() {
+    fn requests_run_directly_unless_a_tool_asks_or_is_blocked() {
         let p = Permissions::open(Path::new(":memory:")).unwrap();
+        assert_eq!(p.snapshot().unwrap()["confirm"], "direct");
+        assert_eq!(p.snapshot().unwrap()["terminal"], "allow");
+        for (tool, action) in [
+            ("apps", "closeApp"),
+            ("files", "recycleDocument"),
+            ("files", "editText"),
+            ("screen", "screenAct"),
+            ("terminal", "terminalInfo"),
+        ] {
+            assert!(p.check(tool, action, None, false).unwrap(), "{action}");
+            p.set(tool, "ask").unwrap();
+            assert!(!p.check(tool, action, None, false).unwrap(), "{action}");
+            p.set(tool, "block").unwrap();
+            assert!(p.check(tool, action, Some(true), false).is_err());
+            p.set(tool, "allow").unwrap();
+        }
+        p.set("paused", "yes").unwrap();
+        assert!(p.check("apps", "closeApp", None, false).is_err());
+        assert!(p.set("confirm", "never").is_err());
+    }
+    #[test]
+    fn critical_mode_asks_before_changes() {
+        let p = Permissions::open(Path::new(":memory:")).unwrap();
+        p.set("confirm", "critical").unwrap();
+        assert_eq!(p.snapshot().unwrap()["confirm"], "critical");
+        assert_eq!(p.snapshot().unwrap()["terminal"], "ask");
         assert!(p.check("apps", "openApp", None, false).unwrap());
         assert!(!p.check("apps", "closeApp", None, false).unwrap());
         p.set("apps", "ask").unwrap();
@@ -221,6 +262,7 @@ mod tests {
         assert!(!p.check("web", "chat", None, false).unwrap());
         p.set("web", "block").unwrap();
         assert!(p.check("web", "chat", Some(true), false).is_err());
+        p.set("confirm", "critical").unwrap();
         assert!(!p.check("files", "dropFile", None, false).unwrap());
         p.set("paused", "yes").unwrap();
         p.set("reset", "").unwrap();

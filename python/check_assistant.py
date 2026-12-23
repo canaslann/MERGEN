@@ -1,13 +1,10 @@
-"""Live bridge tests use only a disposable Windows form and generated speech."""
-import base64
-import io
+"""Live bridge tests use only a disposable Windows form. See check_speech.py for voice."""
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import time
-import wave
 
 root = Path(__file__).resolve().parents[1]
 exe = root / "target/release/examples/desktop_worker.exe"
@@ -27,30 +24,10 @@ def run():
                 if line.get("done"):
                     return line["result"]
 
-        import uuid
-        capture=str(uuid.uuid4())
-        rpc("microphone",capture=capture,live=True)
-        for lang, text in [("tr","Merhaba, bugün hava çok güzel. Bana bir hikaye anlatır mısın?"),
-                           ("en","Hello, can you tell me a story about a little bird?")]:
-            import numpy as np
-            reply=rpc("speak",text=text,lang=lang)
-            assert isinstance(reply,dict),reply
-            with wave.open(io.BytesIO(base64.b64decode(reply["audio"]))) as wav:
-                audio=np.frombuffer(wav.readframes(wav.getnframes()),dtype="<i2")
-                ratio=wav.getframerate()/16000
-                pcm=np.interp(np.arange(0,len(audio)-1,ratio),np.arange(len(audio)),audio).astype("<i2")
-            heard=rpc("dictate",data=base64.b64encode(pcm.tobytes()).decode())
-            print(reply["voice"],ascii(heard),flush=True)
-            assert isinstance(heard,dict) and heard["language"]==lang
-            start=time.monotonic()
-            live=rpc("dictate",data=base64.b64encode(pcm.tobytes()).decode(),capture=capture,live=True)
-            print("Live:",ascii(live),"seconds",round(time.monotonic()-start,2),flush=True)
-            assert isinstance(live,dict) and live["language"]==lang
-            assert ("merhaba" if lang=="tr" else "story") in live["text"].lower()
-        assert rpc("voiceEnd",capture=capture) is True
         rpc("setPermission",tool="screen",mode="block")
         assert rpc("screenList")=="permission"
         rpc("setPermission",tool="screen",mode="allow")
+        rpc("setPermission",tool="confirm",mode="critical")
         title="MERGEN_TEST_"+str(os.getpid())
         source="""
 Add-Type -AssemblyName System.Windows.Forms
@@ -99,10 +76,12 @@ $form.Controls.AddRange(@($edit,$button))
                     assert rpc("decision",approve=True)=="permission"
                 time.sleep(.3)
                 assert any(i["label"]=="Success 42" for i in snap())
-                assert rpc("screenRead",target=dict(target,title="stale"))=="changed"
+                # A new title is still the same window. Another process is not.
+                assert rpc("screenRead",target=dict(target,title="stale"))["items"]
+                assert rpc("screenRead",target=dict(target,born=1))=="changed"
                 rpc("setPermission",tool="paused",mode="yes")
                 assert rpc("screenRead",target=target)=="permission"
-                print("Window, control verification, permissions and voice OK")
+                print("Window, control verification, and permissions OK")
             finally:
                 form.terminate()
         proc.stdin.close()

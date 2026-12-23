@@ -1,7 +1,7 @@
-// Exercise the WebView protocol with a real worker, real local audio and a
-// disposable form. The simulated microphone never opens a user input device.
+// Exercise the WebView protocol with a real worker and a
+// disposable form. See test-voice.mjs for speech.
 import {chromium} from 'playwright'
-import {spawn,execFileSync} from 'node:child_process'
+import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -17,23 +17,22 @@ for(const p of ['Click Next then do not click Buy','Click OK then run something'
 
 assert.equal(parseActions('Arama alanına Çiçek yaz.')[0].text,'Çiçek')
 assert.equal(parseActions('Type New York into Search.')[0].text,'New York')
+// More phrases are in test-intent.mjs.
 const home=mkdtempSync(join(tmpdir(),'mergen-assistant-'))
 const title='MERGEN_TEST_'+process.pid
 const formScript=readFileSync('../python/check_assistant.py','utf8').split('source="""')[1].split('"""')[0].replace('TITLE',title)
 const form=spawn('powershell.exe',['-NoProfile','-Command',formScript],{windowsHide:true})
-const audio=JSON.parse(execFileSync('../target/release/examples/mergen_assistant.exe',[],{
-  input:JSON.stringify({op:'speak',text:'Merhaba, bugün hava çok güzel. Bana bir hikaye anlatır mısın?',lang:'tr'}),
-  windowsHide:true,encoding:'utf8',maxBuffer:5000000})).audio
 const worker=spawn(resolve('../target/release/examples/desktop_worker.exe'),[],{
   cwd:resolve('..'),windowsHide:true,env:{...process.env,MERGEN_CHAT_HOME:home,MERGEN_DESKTOP:home,MERGEN_GPU_BACKEND:'vulkan',OLLAMA_VULKAN:'true',CUDA_VISIBLE_DEVICES:'-1'},stdio:['pipe','pipe','inherit']
 })
 let browser
 try{
+  // This test covers the confirmation dialogs. Without them the request runs directly.
+  worker.stdin.write(JSON.stringify({op:'setPermission',tool:'confirm',mode:'critical'})+'\n')
   browser=await chromium.launch({channel:'chrome',args:['--mute-audio']})
   const page=await browser.newPage({locale:'tr-TR',viewport:{width:1360,height:840}})
   page.setDefaultTimeout(30000)
   const errors=[],calls=[]
-  let uncertain=false
   const questions=[]
   page.on('pageerror',e=>{console.error(e);errors.push(e)})
   page.on('console',m=>{if(m.type()==='error')console.error(m.text().slice(0,240))})
@@ -51,7 +50,6 @@ try{
     console.log(data.op,data.kind||'',data.identity||'')
     if(typeof data==='string')return send({done:true,result:true})
     if(data.op==='screenAct')assert.equal(data.target.pid,form.pid)
-    if(data.op==='dictate'&&uncertain)return send({done:true,result:{text:'Duymadığım bir cümle',review:true,language:'tr'}})
     if(data.op==='chat')questions.push(data.prompt)
     if(data.op==='chat'&&data.prompt.includes('deprem')&&!process.argv.includes('--model')){
       await send({text:'21.12.2026 · Van\n\n## Örnek kayıtlar\n\n| İlçe | Değer |\n| --- | --- |\n| Muradiye | 1.3 |\n\n- Kayıt [1]'})
@@ -69,18 +67,6 @@ try{
   await page.addInitScript(()=>{
     window.chrome.webview=new EventTarget()
     window.chrome.webview.postMessage=window.post
-    navigator.mediaDevices.getUserMedia=async()=>{
-      const ctx=new AudioContext()
-      await ctx.resume()
-      const dest=ctx.createMediaStreamDestination()
-      window.simulate=async audio=>{
-        const src=ctx.createBufferSource()
-        src.buffer=await ctx.decodeAudioData(Uint8Array.from(atob(audio),c=>c.charCodeAt(0)).buffer)
-        src.connect(dest);src.start()
-      }
-      window.tracks=dest.stream.getTracks()
-      return dest.stream
-    }
   })
   await page.route('https://mergen.local/**',route=>{
     const file={'/index.html':'index.html','/main.js':'dist/main.js','/main.css':'dist/main.css','/mark.svg':'mark.svg'}[new URL(route.request().url()).pathname]
@@ -167,39 +153,7 @@ try{
   await page.locator('.winResult').first().waitFor()
   assert.equal(calls.filter(op=>op==='openApp').length,4)
   console.log('Daily reminder and opt-in app launch OK')
-  await click('Yeni sohbet')
-  await click('Sesli sohbet')
-  const phase=page.locator('.voiceStrip [role=status]')
-  await phase.filter({hasText:'Dinliyorum'}).waitFor()
-  await click('Sessize al')
-  assert.equal(await page.evaluate(()=>window.tracks[0].enabled),false)
-  await click('Sesi aç')
-  await page.evaluate(a=>window.simulate(a),audio)
-  await phase.filter({hasText:'Konuşuyorsun'}).waitFor()
-  await shot('voice-live')
-  await phase.filter({hasText:'Konuşuyorum'}).waitFor({timeout:200000})
-  await page.waitForFunction(()=>document.querySelector('.voiceStrip .hang'))
-  await page.waitForTimeout(1900)
-  assert.match(await phase.innerText(),/Konuşuyorum/)
-  assert.ok(calls.includes('speak')&&calls.includes('dictate'))
-  await page.evaluate(a=>window.simulate(a),audio)
-  await phase.filter({hasText:'Konuşuyorsun'}).waitFor()
-  await click('Sesli sohbeti bitir')
-  await page.waitForFunction(()=>window.tracks.every(t=>t.readyState==='ended'))
   if(!process.argv.includes('--model')){
-    uncertain=true
-    const before=calls.filter(x=>['chat','openApp','hermesPlan'].includes(x)).length
-    await click('Sesli sohbet')
-    await phase.filter({hasText:'Dinliyorum'}).waitFor()
-    await page.evaluate(a=>window.simulate(a),audio)
-    await phase.filter({hasText:'Doğru duydum mu?'}).waitFor()
-    await page.waitForTimeout(750)
-    await page.locator('.voiceDraft textarea').fill('Düzeltilmiş metin')
-    await click('Vazgeç')
-    await phase.filter({hasText:'Dinliyorum'}).waitFor()
-    await click('Sesli sohbeti bitir')
-    assert.equal(calls.filter(x=>['chat','openApp','hermesPlan'].includes(x)).length,before)
-    console.log('Discarded uncertain speech emitted no chat or action')
     await click('Yeni sohbet')
     for(const q of ['vanda deprem olmus bugun','bir sey olmus mu arastir']){
       await page.locator('.compose textarea').fill(q)
@@ -212,15 +166,10 @@ try{
     await page.locator('.webRef').last().click()
     assert.equal(await page.locator('.webSources details[open]').count(),1)
     await shot('search-check')
-    await page.getByRole('button',{name:'Sesli oku',exact:true}).last().click()
-    await page.getByRole('button',{name:'Okumayı durdur',exact:true}).last().waitFor()
-    await page.waitForTimeout(1100)
-    await page.getByRole('button',{name:'Okumayı durdur',exact:true}).last().click()
-    assert.ok(calls.filter(k=>k==='speak').length>=2)
     console.log('Follow-up, table formatting and citations OK')
   }
   assert.equal(errors.length,0)
-  console.log('Voice activity, local transcription, response audio, interruption and release OK')
+  console.log('Screen, tasks and answers OK')
 }finally{
   form.kill()
   worker.stdin.end()

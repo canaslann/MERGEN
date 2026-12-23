@@ -1,4 +1,4 @@
-// Compile with DesktopApps.cs only. Run in a temporary output directory.
+// Compile with DesktopApps.cs and SystemActions.cs. Run in a temporary output directory.
 // The test targets its own transparent child window, never an existing app.
 using System;
 using System.Diagnostics;
@@ -40,16 +40,12 @@ static partial class DesktopApps
         }
         try
         {
-            if(LaunchMatch(new List<Candidate>(),"nomatch",true)!="missing")throw new Exception("Missing lookup");
-            var duplicates=new List<Candidate>{
-                new Candidate {Label="Sample",Detail="First",Rank=3},
-                new Candidate {Label="Sample",Detail="Second",Rank=3}
-            };
-            if(LaunchMatch(duplicates,"sample",true)!="ambiguous")throw new Exception("Ambiguous lookup");
-            if(Launch("Not Defteri",true)!="simulated")throw new Exception("Direct app resolution");
-            var catalog=Installed("mi");
-            var notepad=Installed(Alias("Not Defteri"));
-            if(!notepad.Any(c=>c.Rank==3))throw new Exception("Notepad not resolved");
+            Names();
+            if(mode=="names"){File.WriteAllText(report,"OK");return 0;}
+            var catalog=Catalog();
+            if(catalog.Count==0)throw new Exception("Empty app catalog");
+            if(OpenAsync("Not Defteri",false,true,null).GetAwaiter().GetResult().status!="simulated")throw new Exception("Direct app resolution");
+            if(Find(catalog,"not defterini",false)==null)throw new Exception("Notepad not resolved");
             string path=Application.ExecutablePath;
             var query=Alias(Path.GetFileNameWithoutExtension(path));
             var list=new System.Collections.Generic.List<Candidate>();
@@ -76,19 +72,26 @@ static partial class DesktopApps
                 diagnostics.Add(example+" -> "+expected+": "+found+" visible, running="+IsRunning(names));
             }
             File.WriteAllLines(report,diagnostics);
-            foreach(var scenario in new[]{"closed","stillOpen","background"}){
-                Environment.SetEnvironmentVariable("MERGEN_APP_FIXTURE",scenario);
-                if(LaunchMatch(list,query,false)!="started")throw new Exception("Start failed");
-                var file=Path.Combine(home,scenario+".pid");
+            // Direct mode also ends an app that only hides in the tray.
+            foreach(var scenario in new[]{"closed","stillOpen","background","background/direct","stillOpen/direct","closed/direct"}){
+                bool direct=scenario.EndsWith("/direct");
+                string kind=scenario.Split('/')[0];
+                File.Delete(Path.Combine(home,kind+".pid"));
+                File.Delete(Path.Combine(home,kind+".done"));
+                Environment.SetEnvironmentVariable("MERGEN_APP_FIXTURE",kind);
+                if(list[0].Run()!="started")throw new Exception("Start failed");
+                var file=Path.Combine(home,kind+".pid");
                 for(int i=0;i<60&&!File.Exists(file);i++)Thread.Sleep(80);
                 Thread.Sleep(150);
                 int pid=int.Parse(File.ReadAllText(file));
                 using(var p=Process.GetProcessById(pid)){
                     if(p.MainModule.FileName!=path)throw new Exception("Wrong fixture");
-                    var result=ExecuteAsync(null,"closeApp",query+"i",true,false,pid).GetAwaiter().GetResult();
+                    var result=ExecuteAsync(null,"closeApp",query+"i",true,false,pid,null,direct).GetAwaiter().GetResult().status;
                     diagnostics.Add(scenario+" -> "+result);
-                    if(result!=scenario)throw new Exception(scenario+" -> "+result);
-                    if(scenario=="closed"&&!File.Exists(Path.Combine(home,scenario+".done")))
+                    string expected=direct&&kind=="background"?"exited":kind;
+                    if(result!=expected)throw new Exception(scenario+" -> "+result);
+                    if(direct&&kind!="stillOpen"&&!p.HasExited)throw new Exception("Still running after "+scenario);
+                    if(kind=="closed"&&!File.Exists(Path.Combine(home,kind+".done")))
                         throw new Exception("No actual close");
                 }
             }
@@ -96,5 +99,42 @@ static partial class DesktopApps
             return 0;
         }
         catch(Exception e){File.AppendAllText(report,e.ToString());return 1;}
+    }
+
+    static void Expect(string name,string expected,bool exact,params string[] labels)
+    {
+        var items=labels.Select(l=>new Candidate {Label=l,Detail=l}).ToList();
+        var hit=Pick(items,name,exact);
+        if((hit==null?null:hit.Label)!=expected)
+            throw new Exception(name+" -> "+(hit==null?"nothing":hit.Label)+", expected "+(expected??"nothing"));
+    }
+    // Name matching needs no Windows. These run first and on any system.
+    static void Names()
+    {
+        var apps=new[]{"Spotify","Steam","Steam Support Center","Visual Studio Code","Visual Studio 2022","Adobe Photoshop 2026",
+            "Uninstall Steam","Filmler ve TV","Not Defteri","Google Chrome","Epic Games Launcher","Discord","Stream Deck","VLC media player",
+            "YouTube Music","Görev Yöneticisi","OBS Studio","Fotoğraflar"};
+        foreach(var pair in new[]{"spotify>Spotify","Spotify'ı>Spotify","sipotify>Spotify","spotfy>Spotify","Spotify uygulamasini>Spotify",
+            "Steam>Steam","Steamı>Steam","steam app>Steam","chrome>Google Chrome","Google Chromeu>Google Chrome","photoshop>Adobe Photoshop 2026",
+            "vs code>Visual Studio Code","diskort>Discord","Epic Gamesi>Epic Games Launcher","not defterini>Not Defteri","NOTEPAD>Not Defteri",
+            "gorev yoneticisini>Görev Yöneticisi","vlc>VLC media player","obs>OBS Studio","visual studio>Visual Studio 2022","fotograflar>Fotoğraflar"})
+            Expect(pair.Split('>')[0],pair.Split('>')[1],false,apps);
+        foreach(var name in new[]{"Film","Photo","Excel","ab","tarayıcı","Konu"})Expect(name,null,false,apps);
+        // A web page of the same name must not start a similar app.
+        Expect("YouTube",null,true,apps);
+        Expect("YouTube","YouTube",true,"YouTube","YouTube Music");
+        // Two names equally close: guess neither.
+        Expect("notion",null,false,"Nation","Motion");
+        // Ties have one fixed answer, whatever the order.
+        var first=new Candidate {Label="Sample",Detail="B",Source=0};
+        var second=new Candidate {Label="Sample",Detail="A",Source=1};
+        if(Pick(new List<Candidate>{second,first},"sample",false)!=first)throw new Exception("Tie order");
+        if(Pick(new List<Candidate>(),"nomatch",false)!=null)throw new Exception("Missing lookup");
+        var near=Near(apps.Select(l=>new Candidate {Label=l,Detail=l}).ToList(),"Film");
+        if(near.Length==0||near[0]!="Filmler ve TV"||near.Length>3)throw new Exception("Near: "+String.Join(", ",near));
+        near=Near(apps.Select(l=>new Candidate {Label=l,Detail=l}).ToList(),"Zzqqxx");
+        if(near.Length!=0)throw new Exception("Unrelated suggestions: "+String.Join(", ",near));
+        foreach(var name in new[]{"SAP","xyz"})
+            if(AppRank(NameQueries(name).ToArray(),"explorer")>0)throw new Exception(name);
     }
 }

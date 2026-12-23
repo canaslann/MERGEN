@@ -7,11 +7,11 @@
   <p><a href="#try-a-conversation">Walkthrough</a> &nbsp;·&nbsp; <a href="#build-on-windows">Build on Windows</a> &nbsp;·&nbsp; <a href="#what-stays-on-your-pc">Privacy</a> &nbsp;·&nbsp; <a href="#developer-guide">Developer guide</a></p>
 </div>
 
-![MERGEN in English with chat, microphone, attachments and workspace controls](docs/images/home-en.png)
+![MERGEN home screen in English with the chat box, voice button, Screen and Tasks](docs/images/home-en.png)
 
-MERGEN runs **Qwen3 4B Instruct** through a local Ollama installation. Once the models are installed, turn Web off to work offline. The **TR / EN** switch changes the menus. MERGEN follows the language of each message, so you can switch languages mid-conversation.
+MERGEN runs a local model through its own Ollama installation: **Qwen3.5 4B** when it is registered as `qwen-main`, otherwise **Qwen3 4B Instruct**. Once the models are installed, turn Web off to work offline. Menu language and the four themes (Black, Graphite, Petrol, Day) are under **Settings**. MERGEN follows the language of each message, so you can switch languages mid-conversation.
 
-**Web · Auto** is the desktop default. MERGEN uses local rules to detect factual or time-sensitive questions. Follow-ups, personal questions, code and text editing stay with the local model. Search can send the current question to DuckDuckGo, Bing, Wikipedia or Google News. Chat history, memory and files are excluded. If you reply “search for that”, your previous question is searched. When search finds nothing, the local model answers and the reply is marked unverified. Questions that need current facts are not guessed. Private chats and messages with attachments skip search. Choose **Web · Always** for eligible short questions or **Web · Off** before entering sensitive information. Expand sources below the answer to check the excerpts and links. MERGEN connects directly to up to five public HTTPS pages in parallel and extracts relevant passages. The local model compares up to three sources. Click a citation to inspect the evidence. Pages requiring scripts, logins or subscriptions may only have a search snippet, labeled separately. The last eligible non-live search with page text can be reused for three minutes. Regenerating bypasses this cache.
+**Web · Auto** is the desktop default. MERGEN uses local rules to detect factual or time-sensitive questions. Follow-ups, personal questions, code and text editing stay with the local model. Search can send the current question to DuckDuckGo, Bing, Wikipedia or Google News. Exchange rates come from the Turkish central bank, or from the European Central Bank through [Frankfurter](https://frankfurter.dev/) when it is slow, weather from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) and software versions from [endoflife.date](https://endoflife.date/). These receive only the city or product name. Chat history, memory and files are excluded. If you reply “search for that”, your previous question is searched. When search finds nothing, the local model answers and the reply is marked unverified. Questions that need current facts are not guessed. Private chats and messages with attachments skip search. Choose **Web · Always** for eligible short questions or **Web · Off** before entering sensitive information. Expand sources below the answer to check the excerpts and links. MERGEN connects directly to up to five public HTTPS pages in parallel and extracts relevant passages. The local model compares up to three sources. Click a citation to inspect the evidence. Pages requiring scripts, logins or subscriptions may only have a search snippet, labeled separately. The last eligible non-live search with page text can be reused for three minutes. Regenerating bypasses this cache.
 
 ## Try a conversation
 
@@ -32,53 +32,56 @@ Already set up? Open **`MERGEN.exe`** in the project folder. If you just cloned 
 | --- | --- |
 | Compare offers or revisions | Attach two to four documents and choose **Compare**. Filter by matching values, differences or unmatched entries. Select a cell to check the source. |
 | Analyze a whole document | Attach files and select **Full document analysis** or **Summarize**. MERGEN scans all extracted text and combines selected passages. Expand numbered sources to check details. Press **Esc** to cancel. |
-| Dictate a message | Choose **Settings → Microphone**, test the input, then use the microphone in chat. Stop within 60 seconds, edit the draft and send it. |
+| Dictate a message | Choose **Settings → Microphone**, test the input, then use the microphone in chat. Words appear while you speak. Stop within 10 minutes, edit the draft and send it. |
 | Work with several files | Attach up to four files, each up to 40 MiB. Attach TXT, MD, CSV, DOCX, PDF, PNG, JPEG, WebP or BMP. Saved chats reuse their own search index. Deleting the chat removes the index. |
 | Read scans and charts | MERGEN uses installed English and Turkish Windows OCR for scans and screenshots. It estimates the order of simple colored vertical bars in image files. Verify labels and numbers against the original. With Qwen3-VL installed, image attachments automatically use Vision. Check fine details and exact numbers against the original. |
-| Find an earlier decision | Press **Ctrl + K** to search conversations, or group related chats in **Projects**. |
+| See what it can do | Ask **“What can you do?”** The answer lists the built-in features and follows your current permissions. Ask about one area with “What can you do with files?” |
+| Play music | Say **“Play Bohemian Rhapsody on Spotify”**. MERGEN starts the top result in the Spotify app and checks that it plays. Playlists and albums open as results for you to pick. |
+| Find an earlier decision | Press **Ctrl + K** to search conversations, tools and commands, or group related chats in **Projects**. |
 | Manage remembered details | Open **Personal memory** to review, edit or remove facts and toggle automatic capture. |
 | Open a compact window | Enable **Quick access** in Settings, then press **Ctrl + Alt + M** while MERGEN is running. |
 | Check performance | Open **Model manager** for hardware usage and response timing. When NVIDIA reports less than 2,900 MiB free at model load, desktop chat switches to the CPU. |
 
 ## Chat controls
 
-- **Automatic routing** prepares qwen-fast in the background at launch. For ambiguous text tasks the local model assesses complexity. Reasoning uses qwen-chat when available and images use qwen-vision. One model stays resident at a time.
-- **Hermes Agent** helps plan ambiguous Windows requests. Install once with `python scripts/setup_hermes.py` in the project root. Try “Can you show my username and computer name?” Review the plan before running it. Existing tool permissions still apply.
+- **Automatic routing** prepares qwen-fast in the background at launch. For ambiguous text tasks the local model assesses complexity. Reasoning uses qwen-chat when available and images use qwen-vision. One model stays resident at a time. With `qwen-main` registered, Qwen3.5 handles all three roles without reloading. If it cannot load, MERGEN uses the separate models.
+- **Everyday requests** that no built-in rule recognizes go to the local model. It sees the names in your Desktop, Documents, Downloads, Pictures, Music and Videos folders and what MERGEN did recently, and proposes steps. MERGEN checks each step and runs it when you named the target. If it had to guess, it asks first and runs on “yes”. File contents are not part of this.
+- **Hermes Agent** picks controls in the Screen panel. Install once with `python scripts/setup_hermes.py` in the project root.
 - Below a saved reply, select **Edit in new branch**, **Regenerate** or **Branch from here**. The original chat stays intact. Finish or clear any draft first.
 - Add preferences, relationships and goals in **Personal memory**. Add short project notes in **Projects**. Notes apply to regular text chats in the project. Private chats skip personal and project context.
-- Search **Sources** to highlight matches in the cited passages. Dictation uses Whisper Small when installed and falls back to Base when Small is absent.
+- Search **Sources** to highlight matches in the cited passages. Turkish speech is recognized by [ufakzeka-kulak](https://huggingface.co/veripazari/ufakzeka-kulak) (Apache-2.0), English by [Nemotron 3.5 ASR](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) (OpenMDW-1.1). Both run locally.
 
 ## Screen, voice and tasks
 
 Use **Screen** to select a visible Windows window. **Show me** highlights a suggested control. **Ask about image** analyzes the current window locally. Hide sensitive information before sharing the window. Visible pixels are not redacted. Try `Type "Ankara" into Search and click Go` with matching control labels. Review each action before execution. Shift-click the preview to choose a point. A changed target can require reselection.
 
-**Voice chat** uses a local microphone, Whisper and Windows speech synthesis. Pause after speaking, interrupt replies by speaking again or use the stop button. **Voice guidance** in the screen panel directs the selected window. The chat's web and history settings apply to spoken chat.
+**Voice chat** listens and speaks Turkish and English on this computer. MERGEN starts talking with the first sentence of its answer. Speak at any time to interrupt it, a cough or its own echo does not. The voice is [Supertonic 3](https://github.com/supertone-inc/supertonic) (OpenRAIL-M), with three male styles under **Settings → Microphone**. Without the local voice, Windows speech is used. A Bluetooth headset drops to phone quality while its microphone is open, so MERGEN prefers another microphone unless you choose one. **Voice guidance** in the screen panel directs the selected window. The chat's web and history settings apply to spoken chat.
 
 Use **Tasks** to save a request or reuse supported successful Windows steps. Name a task Study and say `Run task Study`. Saved requests and steps are stored in plain text in the local WebView2 profile. Avoid saving secrets. Reminders run while the app is open. Only saved app launches support explicit opt-in auto-start. A delay of two minutes or more changes auto-start to a reminder.
 
 ## Tool permissions
 
-Use **Settings → Tools and permissions** to allow, ask or block web, documents, microphone, clipboard, apps, terminal, Hermes and screen access. One-time prompts expire after two minutes. Removing a document from the index always requires confirmation.
+MERGEN acts on your requests directly by default. **Settings → Permissions** switches between **Act directly** and **Ask first**, and sets each tool (web, files, microphone, clipboard, apps, terminal, Hermes, screen) to on, ask every time or off. In direct mode deleted files go to the Recycle Bin, edited files are backed up in `data/sohbetler/yedekler`, existing files are never overwritten, and “undo” reverses the last action.
 
-Choose a folder to restrict new imports, attachments and reindexing to that folder and its descendants. Use **Attach** when a folder is set. Existing copies and model files remain available. The desktop policy does not apply to the CLI. App launches default to direct access. Closing a window, writing files and running a terminal query still require confirmation. Explicit blocks and the global pause take precedence.
+Choose a folder to restrict new imports, attachments and reindexing to that folder and its descendants. Use **Attach** when a folder is set. Existing copies and model files remain available. The desktop policy does not apply to the CLI. With **Ask first**, closing a window, writing files and running a terminal query require confirmation. Explicit blocks and the global pause take precedence.
 
 ## Ask in everyday language
 
-In desktop chat without attachments, try “Create a folder called Projects on my desktop and open Notepad” or “Close Visual Studio Code”. The desktop app recognizes Turkish and English patterns for up to six steps. A failed or denied step stops the rest. Earlier changes remain in place. Only the current user message can initiate a request.
+In desktop chat without attachments, try “Create a folder called Projects on my desktop and open Notepad” or “Close Visual Studio Code”. Common Turkish and English requests are recognized by local rules, the rest by the local model. A failed or denied step stops the rest. Earlier changes remain in place. Only the current user message can initiate a request.
 
-Launch requests use Windows AppsFolder, registered paths, local shortcuts and common installation directories. No executable picker is shown. Missing or ambiguous matches stop the launch. MERGEN checks whether the requested window closed and reports if the process is still running. It leaves save prompts alone. If a verified Epic Games Launcher is running without a main window, MERGEN offers a separate force-quit prompt with No selected by default. Force quitting can interrupt downloads or updates. Terminal requests are limited to hostname and whoami.
+Launch requests use Windows AppsFolder, registered paths, local shortcuts and common installation directories. Small typos are matched when one app clearly fits, otherwise MERGEN lists close names. Closing an app also ends its background process once no window is left, which can interrupt a download. Save prompts are always left to you. MERGEN also opens web sites, folders and Windows settings, changes the volume, controls media, arranges windows, takes screenshots, locks the PC, types into an app, and changes screen brightness and dark mode. Shutdown and restart wait 20 seconds, during which “cancel” stops them, and never force an app with unsaved work to close. Terminal requests are limited to hostname and whoami.
 
-“Create an empty file on my desktop” produces New File.txt with a numbered suffix when necessary. “Delete it” immediately afterward shows the exact file for approval before sending it to the Windows Recycle Bin.
+“Create an empty file on my desktop” produces New File.txt with a numbered suffix when necessary. “Delete the file you created” sends it to the Windows Recycle Bin, and “undo” brings it back. “Open the Recycle Bin” shows what is inside. Any file type and folders with content can be deleted this way, up to 4 GB and 20,000 items. The MERGEN folder itself is never touched. Emptying the Recycle Bin always asks first.
 
-An explicit desktop location uses the Windows desktop directory and respects any configured folder boundary. Other paths are relative to the selected folder. File contents, directory listings and terminal results are excluded from chat history.
+An explicit desktop location uses the Windows desktop directory and respects any configured folder boundary. Documents, Downloads, Pictures, Music and Videos work the same way. If you chose a folder limit, it applies. File contents, directory listings and terminal results are excluded from chat history.
 
-Press **Ctrl+Shift+X** or click the shield to stop active work and recording. The pause survives restarts and permission resets. Select **Enable tools** to resume. Resetting permissions clears the folder limit. Activity history shows the last 20 of up to 100 local records without prompts, file paths or clipboard contents. Private chats skip this log.
+Press **Ctrl+Shift+X** or the stop button to end active work and recording. The pause survives restarts and permission resets. Select **Turn tools on** to resume. Resetting permissions clears the folder limit. Activity history shows the last 20 of up to 100 local records without prompts, file paths or clipboard contents. Private chats skip this log.
 
 ## Windows file manager
 
-Choose a folder in **Settings → Tools and permissions**, then open **File manager**. Browse supported documents, filter by name, create folders and preview or create UTF-8 TXT, MD and CSV files up to 256 KiB. Copy documents up to 40 MiB or move and rename them within the selected folder. Enter targets relative to the selected root, for example `Archive/Notes.txt`. Create the parent folder first and keep the original extension.
+Open **Files** and pick Desktop, Documents, Downloads, Pictures, Music or Videos. A folder limit set in **Permissions** replaces them. Browse supported documents, filter by name, create folders and preview or create UTF-8 TXT, MD and CSV files up to 256 KiB. Copy documents up to 40 MiB or move and rename them within the selected folder. Enter targets relative to the selected root, for example `Archive/Notes.txt`. Create the parent folder first and keep the original extension.
 
-Every write requires confirmation. Creation, copying and moving never overwrite existing files. Preview and edit UTF-8 text with a check for intervening changes. Supported documents on local fixed drives can be sent to the Windows Recycle Bin. Links and paths outside the selected folder are rejected. Confirmed changes persist on disk even in a private chat.
+Writes run directly unless **Ask first** is on. Creation, copying and moving never overwrite existing files. Preview and edit UTF-8 text with a check for intervening changes. Supported documents on local fixed drives can be sent to the Windows Recycle Bin. Links and paths outside the selected folder are rejected. Confirmed changes persist on disk even in a private chat.
 
 ## What stays on your PC
 
@@ -128,6 +131,12 @@ On later launches, double-click `MERGEN.exe` in the repository root. Keep it alo
 Choose the blocks you need. Use the same Python installation that the app will find on PATH. The worker runs Python in isolated mode, so packages installed only in the user site are unavailable.
 
 ```powershell
+# Qwen3.5: chat, thinking and images in one model / Sohbet, düşünme ve görsel tek modelde (3.3 GB)
+$env:MERGEN_HOME = Join-Path $PWD 'data\engine-test'
+python scripts/setup_engine.py --with-main
+$main = Get-Content .tools\ollama\qwen35-model.json -Raw -Encoding UTF8 | ConvertFrom-Json
+.\target\release\mergen.exe model add qwen-main "$($main.path)"
+
 # Thinking + Vision / Düşünme ve Görsel
 $env:MERGEN_HOME = Join-Path $PWD 'data\engine-test'
 python scripts/setup_engine.py --with-chat
@@ -141,8 +150,8 @@ $vision = Get-Content .tools\ollama\vision-model.json -Raw -Encoding UTF8 | Conv
 # PDF
 python -m pip install --target .tools/documents pypdf==7.4.2
 
-# Dictation / Dikte
-python -m pip install numpy requests tqdm platformdirs
+# Voice and dictation, 670 MB download / Ses ve dikte, 670 MB indirme
+python -m pip install numpy
 python scripts/setup_voice.py
 
 # Semantic search / Anlamsal arama

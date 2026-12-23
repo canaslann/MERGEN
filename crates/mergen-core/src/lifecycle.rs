@@ -1,7 +1,7 @@
 //! Cheap decisions before inference. Only explicit first-person statements
 //! can change a field without going through the isolated extractor.
 use crate::{
-    auto_memory::{direct, eligible, folded, identity},
+    auto_memory::{corrects_name, direct, eligible, folded, identity},
     history::Memory,
 };
 
@@ -13,6 +13,7 @@ pub enum Action {
     Set(&'static str, String),
     Inactivate(String, String),
     Clarify {
+        label: &'static str,
         old: String,
         new: String,
         english: bool,
@@ -34,7 +35,42 @@ fn name(text: &str) -> Option<String> {
 pub fn plan(text: &str, memories: &[Memory], pending: Option<&Action>) -> Action {
     let text = text.trim().trim_end_matches(['.', '!']);
     let s = folded(text).replace('’', "'");
-    if let Some(Action::Clarify { old, new, .. }) = pending {
+    if let Some(Action::Clarify {
+        label: "Adım",
+        old,
+        new,
+        ..
+    }) = pending
+    {
+        let known = memories
+            .iter()
+            .any(|m| m.label == "Adım" && &m.value == old);
+        let yes = matches!(
+            s.split([' ', ',']).next().unwrap_or(""),
+            "evet"
+                | "olur"
+                | "tamam"
+                | "dogru"
+                | "aynen"
+                | "yes"
+                | "yep"
+                | "yeah"
+                | "sure"
+                | "correct"
+        ) && s.split_whitespace().count() <= 4
+            && !s.contains("degil")
+            && !s.contains(" not");
+        if known && (yes || identity("Adım", &s) == identity("Adım", new)) {
+            return Action::Set("Adım", new.clone());
+        }
+    }
+    if let Some(Action::Clarify {
+        label: "Projem",
+        old,
+        new,
+        ..
+    }) = pending
+    {
         if memories
             .iter()
             .any(|m| m.automatic && m.label == "Projem" && &m.value == old)
@@ -65,6 +101,19 @@ pub fn plan(text: &str, memories: &[Memory], pending: Option<&Action>) -> Action
         return Action::Skip;
     }
     if let Some((label, value)) = direct(text) {
+        let known = memories.iter().find(|m| m.label == label && m.automatic);
+        if let Some(known) = known.filter(|m| {
+            label == "Adım"
+                && identity(label, &m.value) != identity(label, &value)
+                && !corrects_name(text)
+        }) {
+            return Action::Clarify {
+                label: "Adım",
+                old: known.value.clone(),
+                new: value,
+                english: s.starts_with("my "),
+            };
+        }
         return Action::Set(label, value);
     }
     for m in memories.iter().filter(|m| m.automatic) {
@@ -168,6 +217,7 @@ pub fn plan(text: &str, memories: &[Memory], pending: Option<&Action>) -> Action
                 return Action::Skip;
             }
             return Action::Clarify {
+                label: "Projem",
                 old: current.value.clone(),
                 new,
                 english,
@@ -176,6 +226,28 @@ pub fn plan(text: &str, memories: &[Memory], pending: Option<&Action>) -> Action
         return Action::Set("Projem", new);
     }
     Action::Analyze
+}
+
+/// Answer a short "no" to the name question without asking the model, which
+/// tends to use the refused name.
+pub fn kept_name(text: &str, pending: Option<&Action>) -> Option<String> {
+    let Some(Action::Clarify {
+        label: "Adım", old,
+    ..
+    }) = pending
+    else {
+        return None;
+    };
+    let s = folded(text).replace(['.', ',', '!'], " ");
+    let words: Vec<_> = s.split_whitespace().collect();
+    if words.len() > 4 {
+        return None;
+    }
+    match *words.first()? {
+        "hayir" | "yok" => Some(format!("Tamam, adın {old} olarak kalıyor.")),
+        "no" | "nope" => Some(format!("Okay, I'll keep calling you {old}.")),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -234,6 +306,93 @@ mod tests {
                 None
             ),
             Action::Set("Kullandığım araçlar", "Go".into())
+        );
+    }
+
+    #[test]
+    fn a_refused_name_change_keeps_the_old_name() {
+        let question = plan("Adım Deniz.", &profile("Adım", "Ece"), None);
+        assert_eq!(
+            kept_name("Hayır", Some(&question)),
+            Some("Tamam, adın Ece olarak kalıyor.".into())
+        );
+        assert_eq!(
+            kept_name("Yok, kalsın", Some(&question)),
+            Some("Tamam, adın Ece olarak kalıyor.".into())
+        );
+        assert!(kept_name("No", Some(&question)).unwrap().contains("Ece"));
+        for text in [
+            "Evet",
+            "Hayır ama bana Python'da liste nasıl yapılır anlat",
+            "Merhaba",
+        ] {
+            assert!(kept_name(text, Some(&question)).is_none(), "{text}");
+        }
+        assert!(kept_name("Hayır", None).is_none());
+    }
+
+    #[test]
+    fn a_known_name_changes_only_when_the_user_means_it() {
+        let current = profile("Adım", "Ece");
+        for text in [
+            "Adım adım.",
+            "Adım adım anlat",
+            "Adım sayar",
+            "Adım at",
+            "ADIM ADIM",
+        ] {
+            assert!(
+                !matches!(
+                    plan(text, &current, None),
+                    Action::Set(..) | Action::Clarify { .. }
+                ),
+                "{text}"
+            );
+            assert!(!matches!(plan(text, &[], None), Action::Set(..)), "{text}");
+        }
+        let question = plan("Adım Deniz.", &current, None);
+        assert!(matches!(
+            question,
+            Action::Clarify {
+                label: "Adım",
+                english: false,
+                ..
+            }
+        ));
+        for yes in ["Evet", "Evet, Deniz de.", "Deniz", "yes"] {
+            assert_eq!(
+                plan(yes, &current, Some(&question)),
+                Action::Set("Adım", "Deniz".into()),
+                "{yes}"
+            );
+        }
+        for no in [
+            "Hayır",
+            "Hayır, Ece kalsın",
+            "Evet ama Python nedir ve nasıl çalışır?",
+            "Bugün hava nasıl?",
+        ] {
+            assert!(
+                !matches!(plan(no, &current, Some(&question)), Action::Set(..)),
+                "{no}"
+            );
+        }
+        // Clear corrections, the same name and a first introduction need no question.
+        assert_eq!(
+            plan("Adım Ece değil, Deniz.", &current, None),
+            Action::Set("Adım", "Deniz".into())
+        );
+        assert_eq!(
+            plan("My name is now Alice.", &current, None),
+            Action::Set("Adım", "Alice".into())
+        );
+        assert_eq!(
+            plan("Adım Ece", &current, None),
+            Action::Set("Adım", "Ece".into())
+        );
+        assert_eq!(
+            plan("Adım Deniz", &[], None),
+            Action::Set("Adım", "Deniz".into())
         );
     }
 }

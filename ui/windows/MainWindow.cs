@@ -14,6 +14,11 @@ sealed class MainWindow : Form
     const string Page = "https://mergen.local/index.html";
     readonly WebView2 view = new WebView2();
     readonly Timer idle = new Timer { Interval = 900000 };
+    readonly Timer speechIdle = new Timer { Interval = 300000 };
+    readonly System.Threading.SemaphoreSlim writing = new System.Threading.SemaphoreSlim(1, 1);
+    Process speech;
+    bool dropped;
+    long serial;
     Process worker;
     StringBuilder incoming;
     bool busy;
@@ -94,6 +99,7 @@ sealed class MainWindow : Form
         if (message.Msg == 0x0312 && message.WParam.ToInt32() == 2 && view.CoreWebView2!=null)
         {
             StopWorker();
+            StopSpeech();
             view.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('mergen-emergency'))");
         }
         base.WndProc(ref message);
@@ -118,6 +124,24 @@ sealed class MainWindow : Form
         DwmSetWindowAttribute(Handle, TextColor, ref foreground, sizeof(int));
     }
 
+    // The native frame takes the page's background, so window and page read as one.
+    void ApplyTheme(string value)
+    {
+        Color color;
+        try { color = ColorTranslator.FromHtml(value); }
+        catch (Exception) { return; }
+        BackColor = color;
+        view.DefaultBackgroundColor = color;
+        bool light = color.GetBrightness() > 0.5f;
+        int dark = light ? 0 : 1;
+        int surface = ColorTranslator.ToWin32(color);
+        int text = ColorTranslator.ToWin32(light ? Color.FromArgb(15, 24, 24) : Color.FromArgb(242, 245, 245));
+        DwmSetWindowAttribute(Handle, ImmersiveDarkMode, ref dark, sizeof(int));
+        DwmSetWindowAttribute(Handle, BorderColor, ref surface, sizeof(int));
+        DwmSetWindowAttribute(Handle, CaptionColor, ref surface, sizeof(int));
+        DwmSetWindowAttribute(Handle, TextColor, ref text, sizeof(int));
+    }
+
     public MainWindow()
     {
         Text = "MERGEN";
@@ -128,7 +152,7 @@ sealed class MainWindow : Form
         Resize += delegate {
             if (tray.Visible && WindowState == FormWindowState.Minimized) Hide();
         };
-        BackColor = Color.FromArgb(16, 17, 20);
+        BackColor = Color.Black;
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(420, 540);
         var screen = Screen.PrimaryScreen.WorkingArea;
@@ -138,7 +162,8 @@ sealed class MainWindow : Form
         view.AllowExternalDrop = true;
         Controls.Add(view);
         idle.Tick += delegate { StopWorker(); };
-        FormClosing += delegate { UnregisterHotKey(Handle,2); QuickAccess(false); tray.Dispose(); StopWorker(); idle.Dispose(); };
+        speechIdle.Tick += delegate { StopSpeech(); };
+        FormClosing += delegate { UnregisterHotKey(Handle,2); QuickAccess(false); tray.Dispose(); StopWorker(); StopSpeech(); idle.Dispose(); speechIdle.Dispose(); };
         if (Program.Testing) { Opacity = 0; ShowInTaskbar = false; }
     }
 
@@ -165,7 +190,7 @@ sealed class MainWindow : Form
             core.NewWindowRequested += (s, args) => { args.Handled = true; };
             core.NavigationStarting += (s, args) => {
                 args.Cancel = args.Uri != Page;
-                if (!args.Cancel) StopWorker();
+                if (!args.Cancel) { StopWorker(); StopSpeech(); }
             };
             core.WebMessageReceived += Receive;
             if (Program.Testing) core.NavigationCompleted += SmokeTest;
@@ -186,10 +211,49 @@ sealed class MainWindow : Form
         public string appAction { get; set; }
         public string name { get; set; }
         public long ticket { get; set; }
+        public bool direct { get; set; }
+        public bool exact { get; set; }
+    }
+    public sealed class ActResponse {
+        public DesktopApps.ActRequest result { get; set; }
     }
 
     static readonly string TestDesktop=Path.Combine(Program.Root,"target","desktop-test-history","files-"+Guid.NewGuid().ToString("N"));
-    static Process StartWorker()
+    [DllImport("shell32.dll")]
+    static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, out IntPtr path);
+
+    // Windows has no SpecialFolder entry for Downloads.
+    static string Downloads()
+    {
+        var id = new Guid("374DE290-123F-4565-9164-39C4925E467B");
+        IntPtr text;
+        int result = SHGetKnownFolderPath(ref id, 0, IntPtr.Zero, out text);
+        try { return result == 0 ? Marshal.PtrToStringUni(text) : ""; }
+        finally { Marshal.FreeCoTaskMem(text); }
+    }
+
+    // The folders a request may name. The worker accepts no other full path.
+    static void ShareFolders(ProcessStartInfo info)
+    {
+        var folders = new[] {
+            new[] { "MERGEN_DOCUMENTS", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Belgeler" },
+            new[] { "MERGEN_DOWNLOADS", Downloads(), "İndirilenler" },
+            new[] { "MERGEN_PICTURES", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Resimler" },
+            new[] { "MERGEN_MUSIC", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "Müzik" },
+            new[] { "MERGEN_VIDEOS", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Videolar" } };
+        foreach (var folder in folders)
+        {
+            string path = folder[1];
+            if (Program.Testing)
+            {
+                path = Path.Combine(TestDesktop, folder[2]);
+                Directory.CreateDirectory(path);
+            }
+            if (!String.IsNullOrEmpty(path)) info.EnvironmentVariables[folder[0]] = path;
+        }
+    }
+
+    static Process StartWorker(bool forSpeech = false)
     {
         var info = new ProcessStartInfo(Path.Combine(Program.Bundle, "desktop_worker.exe")) {
             WorkingDirectory = Program.Root, UseShellExecute = false, CreateNoWindow = true,
@@ -199,7 +263,8 @@ sealed class MainWindow : Form
         info.EnvironmentVariables["MERGEN_DESKTOP"] = Program.Testing
             ? TestDesktop
             : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        info.EnvironmentVariables["MERGEN_PRELOAD"] = "1";
+        ShareFolders(info);
+        info.EnvironmentVariables["MERGEN_PRELOAD"] = forSpeech ? "0" : "1";
         info.EnvironmentVariables["MERGEN_GPU_BACKEND"] = "vulkan";
         info.EnvironmentVariables["OLLAMA_VULKAN"] = "true";
         info.EnvironmentVariables["CUDA_VISIBLE_DEVICES"] = "-1";
@@ -209,9 +274,76 @@ sealed class MainWindow : Form
         return Process.Start(info);
     }
 
+    // Ask the worker to end its answer. The loaded model stays ready. If it does
+    // not react in time, fall back to ending the process.
+    async void CancelRequest(bool keep)
+    {
+        var current = worker;
+        if (!busy || current == null) { if (!keep) StopWorker(); return; }
+        if (!keep) dropped = true;
+        long request = serial;
+        try
+        {
+            byte[] line = Encoding.UTF8.GetBytes(keep ? "{\"op\":\"cut\"}\n" : "{\"op\":\"cancel\"}\n");
+            await writing.WaitAsync();
+            try
+            {
+                if (worker != current) return;
+                await current.StandardInput.BaseStream.WriteAsync(line, 0, line.Length);
+                await current.StandardInput.BaseStream.FlushAsync();
+            }
+            finally { writing.Release(); }
+        }
+        catch (Exception) { }
+        if (keep) return;
+        await Task.Delay(5000);
+        if (busy && dropped && serial == request && worker == current) StopWorker();
+    }
+
+    // Listening and talking use a second worker, so MERGEN can speak while the
+    // model writes and hear an interruption at any time.
+    async void ReceiveSpeech(string request)
+    {
+        var core = view.CoreWebView2;
+        speechIdle.Stop();
+        Process current = speech;
+        bool answered = false;
+        try
+        {
+            if (current == null) current = speech = StartWorker(true);
+            byte[] bytes = Encoding.UTF8.GetBytes(request + "\n");
+            await current.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length);
+            await current.StandardInput.BaseStream.FlushAsync();
+            while (true)
+            {
+                string line = await current.StandardOutput.ReadLineAsync();
+                if (line == null || speech != current) break;
+                if (IsDisposed) return;
+                bool last = line.StartsWith("{\"done\":") || line.StartsWith("{\"error\":");
+                answered = last;
+                core.PostWebMessageAsJson("{\"lane\":\"speech\"," + line.Substring(1));
+                if (last) { speechIdle.Start(); return; }
+            }
+        }
+        catch (Exception) { }
+        if (speech == current) StopSpeech();
+        if (!IsDisposed && !answered) core.PostWebMessageAsJson("{\"lane\":\"speech\",\"error\":\"voiceMissing\"}");
+    }
+
+    void StopSpeech()
+    {
+        speechIdle.Stop();
+        var process = speech;
+        speech = null;
+        if (process == null) return;
+        try { if (!process.HasExited) process.Kill(); }
+        catch (InvalidOperationException) { }
+    }
+
     void StopWorker()
     {
         incoming = null;
+        dropped = false;
         idle.Stop();
         var process = worker;
         worker = null;
@@ -226,9 +358,21 @@ sealed class MainWindow : Form
     {
         if (args.Source != Page || IsDisposed) return;
         string request = args.WebMessageAsJson;
-        if (request == "null") { StopWorker(); return; }
+        if (request == "null") { CancelRequest(false); return; }
+        if (request == "\"cut\"") { CancelRequest(true); return; }
+        if (request.StartsWith("\"speech:")) { ReceiveSpeech(args.TryGetWebMessageAsString().Substring(7)); return; }
+        // Changed permissions must reach a microphone that is already open.
+        if (request.StartsWith("{\"op\":\"setPermission\"")) StopSpeech();
         var core = view.CoreWebView2;
+        // The previous answer was cancelled and is about to end.
+        while (busy && dropped) { await Task.Delay(20); if (IsDisposed) return; }
         if (busy) { core.PostWebMessageAsJson("{\"error\":\"busy\"}"); return; }
+        if (request.StartsWith("\"theme:#"))
+        {
+            ApplyTheme(args.TryGetWebMessageAsString().Substring(6));
+            core.PostWebMessageAsJson("{\"done\":true,\"result\":true}");
+            return;
+        }
         if (request == "\"compact\"")
         {
             CompactMode(!compact);
@@ -291,19 +435,34 @@ sealed class MainWindow : Form
         else if (request.Length > 64 * 1024 * 1024) { core.PostWebMessageAsJson("{\"error\":\"length\"}"); return; }
         idle.Stop();
         busy = true;
+        dropped = false;
+        serial++;
         Process current = worker;
         try
         {
             if (current == null) current = worker = StartWorker();
             byte[] bytes = Encoding.UTF8.GetBytes(request + "\n");
             var pipe = current.StandardInput.BaseStream;
-            await pipe.WriteAsync(bytes, 0, bytes.Length);
-            await pipe.FlushAsync();
+            await writing.WaitAsync();
+            try
+            {
+                await pipe.WriteAsync(bytes, 0, bytes.Length);
+                await pipe.FlushAsync();
+            }
+            finally { writing.Release(); }
             while (worker == current)
             {
                 string line = await current.StandardOutput.ReadLineAsync();
                 if (worker != current) return;
                 if (line == null) throw new EndOfStreamException();
+                if (dropped)
+                {
+                    if (!line.StartsWith("{\"done\":") && !line.StartsWith("{\"error\":")) continue;
+                    dropped = false;
+                    busy = false;
+                    idle.Start();
+                    return;
+                }
                 if (line.StartsWith("{\"done\":true,\"result\":{\"clipboardRead\":true,", StringComparison.Ordinal))
                 {
                     var json = new System.Web.Script.Serialization.JavaScriptSerializer();
@@ -317,9 +476,18 @@ sealed class MainWindow : Form
                 {
                     var json = new System.Web.Script.Serialization.JavaScriptSerializer();
                     var action = json.Deserialize<ExternalResponse>(line).result;
-                    var status = await DesktopApps.ExecuteAsync(this, action.appAction, action.name, action.tr, Program.Testing,active:()=>worker==current && !IsDisposed);
+                    var app = await DesktopApps.ExecuteAsync(this, action.appAction, action.name, action.tr, Program.Testing,
+                        active:()=>worker==current && !IsDisposed && !dropped, direct:action.direct, exact:action.exact);
                     if (worker != current || IsDisposed) return;
-                    line = json.Serialize(new {done=true, result=new {status, ticket=action.ticket}});
+                    line = json.Serialize(new {done=true, result=new {app.status, app.name, app.near, ticket=action.ticket}});
+                }
+                if (line.StartsWith("{\"done\":true,\"result\":{\"act\":", StringComparison.Ordinal))
+                {
+                    var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    var act = await DesktopApps.ActAsync(this, json.Deserialize<ActResponse>(line).result, Program.Testing,
+                        ()=>worker==current && !IsDisposed && !dropped);
+                    if (worker != current || IsDisposed) return;
+                    line = json.Serialize(new {done=true, result=act});
                 }
                 // Only a permission-checked worker response may open an external source.
                 if (line.StartsWith("{\"done\":true,\"result\":{\"external\":", StringComparison.Ordinal))
@@ -337,6 +505,14 @@ sealed class MainWindow : Form
                     }
                     line = json.Serialize(new {done=true, result=new {opened, ticket=response.ticket}});
                 }
+                // Stopped while an app was opening or closing. The page has moved on.
+                if (dropped && (line.StartsWith("{\"done\":") || line.StartsWith("{\"error\":")))
+                {
+                    dropped = false;
+                    busy = false;
+                    idle.Start();
+                    return;
+                }
                 core.PostWebMessageAsJson(line);
                 if (line.StartsWith("{\"done\":") || line.StartsWith("{\"error\":"))
                 {
@@ -349,9 +525,19 @@ sealed class MainWindow : Form
         catch (Exception)
         {
             if (worker != current || IsDisposed) return;
+            bool silent = dropped;
             StopWorker();
-            core.PostWebMessageAsJson("{\"error\":\"engine\"}");
+            if (!silent) core.PostWebMessageAsJson("{\"error\":\"engine\"}");
         }
+    }
+
+    async Task PickLanguage(string language)
+    {
+        var core = view.CoreWebView2;
+        await core.ExecuteScriptAsync("document.querySelector('.profile').click()");
+        await Task.Delay(200);
+        await core.ExecuteScriptAsync("document.querySelector('.switch [lang=" + language + "]').click()");
+        await core.ExecuteScriptAsync("document.querySelector('.settings>.primary').click()");
     }
 
     // Exercise the packaged UI and engine in a separate WebView2 profile.
@@ -361,12 +547,12 @@ sealed class MainWindow : Form
         try
         {
             if (!args.IsSuccess) throw new Exception(args.WebErrorStatus.ToString());
-            if (await DesktopApps.ExecuteAsync(this,"openApp","Not Defteri",true,true)!="simulated")
+            if ((await DesktopApps.ExecuteAsync(this,"openApp","Not Defteri",true,true)).status!="simulated")
                 throw new Exception("App resolution failed");
-            await core.ExecuteScriptAsync("document.querySelector('header [lang=tr]').click()");
+            await PickLanguage("tr");
             await Task.Delay(250);
             var greeting = await core.ExecuteScriptAsync("document.querySelector('h1').innerText");
-            if (!greeting.Contains("Merhaba")) throw new Exception("TR: " + greeting);
+            if (!greeting.Contains("İyi") && !greeting.Contains("Günaydın")) throw new Exception("TR: " + greeting);
             if (!File.Exists(Path.Combine(Program.Bundle,"mergen_assistant.exe")))
                 throw new Exception("Assistant helper was not unpacked");
             var assistantReady=await core.ExecuteScriptAsync("document.querySelectorAll('header .assistBar button,.speakNow').length");
@@ -392,10 +578,10 @@ sealed class MainWindow : Form
             if(!createdFile.Exists || createdFile.Length!=0)throw new Exception("Wrong desktop file");
             await core.ExecuteScriptAsync("document.querySelector('nav button.new').click()");
             await Task.Delay(250);
-            await core.ExecuteScriptAsync("document.querySelector('header [lang=en]').click()");
+            await PickLanguage("en");
             await Task.Delay(250);
             var hello = await core.ExecuteScriptAsync("document.querySelector('h1').innerText");
-            if (!hello.Contains("Hello")) throw new Exception("EN: " + hello);
+            if (!hello.Contains("Good")) throw new Exception("EN: " + hello);
             // Real WebView, protocol and OS catalog. Test mode never launches the resolved user app.
             await core.ExecuteScriptAsync(@"(()=>{
                 const box=document.querySelector('textarea');

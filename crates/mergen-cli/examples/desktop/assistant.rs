@@ -68,18 +68,18 @@ pub(super) fn run(app: &mut App, req: &Value, op: &str) -> Result<Value> {
     Ok(result)
 }
 
-// Load Whisper while the user starts talking and release it on hang-up.
-// The helper cannot open the microphone. Each clip passes the Rust gate.
+/// Local speech in both directions. Models load while the microphone opens and
+/// stay loaded. The helper cannot open the microphone itself, every piece of
+/// audio passes the permission gate first.
 pub(super) struct Speech {
-    pub capture: String,
     child: std::process::Child,
     responses: std::sync::mpsc::Receiver<String>,
 }
 
 impl Speech {
-    pub fn start(capture: &str) -> Result<Self> {
+    pub fn start() -> Result<Self> {
         use std::io::{BufRead, BufReader};
-        const SCRIPT: &str = include_str!("../../../../python/desktop_media.py");
+        const SCRIPT: &str = include_str!("../../../../python/speech.py");
         let mut cmd = Command::new("python");
         #[cfg(windows)]
         {
@@ -87,7 +87,7 @@ impl Speech {
             cmd.creation_flags(0x08000000);
         }
         let mut child = cmd.args(["-I","-X","utf8","-c",&format!(
-            "import json,sys;from pathlib import Path;MERGEN_RECALL_WORKER=True;__name__='voice';exec(sys.stdin.buffer.read({}).decode('utf8'));speech_session(Path('.tools/voice'))",SCRIPT.len()
+            "import sys;__name__='voice';exec(sys.stdin.buffer.read({}).decode('utf8'));speech_server(Path('.tools'))",SCRIPT.len()
         )]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
         let reader = BufReader::new(child.stdout.take().unwrap());
         let (sender, responses) = std::sync::mpsc::channel();
@@ -98,11 +98,7 @@ impl Speech {
                 }
             }
         });
-        let mut session = Self {
-            capture: capture.to_owned(),
-            child,
-            responses,
-        };
+        let mut session = Self { child, responses };
         session
             .child
             .stdin
@@ -111,18 +107,24 @@ impl Speech {
             .write_all(SCRIPT.as_bytes())?;
         Ok(session)
     }
-    pub fn transcribe(&mut self, req: &Value) -> Result<Value> {
+
+    pub fn request(&mut self, op: &str, req: &Value) -> Result<Value> {
+        // Build the message afresh. Never pass through arbitrary fields.
+        let body = json!({"op":op,"data":req["data"],"text":req["text"],"lang":req["lang"],"voice":req["voice"],
+            "start":req["start"]==true,"end":req["end"]==true,"hold":req["hold"]==true,"spoken":req["spoken"]});
+        let body = body.to_string();
+        // Six minutes of 16 kHz audio.
+        if body.len() > 16_000_000 {
+            return Err("length".into());
+        }
+        let lost = |_| "voiceMissing";
         let input = self.child.stdin.as_mut().unwrap();
-        let data = req["data"]
-            .as_str()
-            .filter(|s| s.len() <= 2_800_000)
-            .ok_or("length")?;
-        writeln!(input, "{}", json!({"data":data}))?;
-        input.flush()?;
+        writeln!(input, "{body}").map_err(|_| "voiceMissing")?;
+        input.flush().map_err(|_| "voiceMissing")?;
         let line = self
             .responses
-            .recv_timeout(Duration::from_secs(80))
-            .map_err(|_| "voiceMissing")?;
+            .recv_timeout(Duration::from_secs(120))
+            .map_err(lost)?;
         let result: Value = serde_json::from_str(&line)?;
         if let Some(error) = result["error"].as_str() {
             return Err(error.to_owned().into());

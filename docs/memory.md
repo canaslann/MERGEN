@@ -15,6 +15,13 @@ The optional worker runs on the CPU.
 Set `MERGEN_RECALL=off` to skip the worker. Missing components leave ordinary
 chat and automatic profile capture available.
 
+Questions about earlier messages, such as “Dün sana ne sormuştum?” or “What
+did we talk about last week?”, are answered from the saved turns by date and
+topic. They do not need the encoder. If nothing matches, the model is told so.
+Web questions and the start of their answers can be found this way too.
+Computer actions appear in recaps of a chat, but not in semantic search.
+Turns with attachments stay in their own chat.
+
 Normal chats index saved turns in the same unencrypted SQLite file. Newest
 turns are indexed first. Results may be incomplete while indexing. Even a
 fresh normal chat can retrieve one relevant older user passage. A source
@@ -33,6 +40,14 @@ invalidates affected references. Deleting a chat also removes its summaries.
 
 ## Personal memory
 
+You can ask in plain sentences, without a command and without the model:
+“bunu hatırla: ...”, “unutma, sınavım 12 Ocak'ta”, “projemi unut”, “hafızanda ne
+var?”, “remember that ...”, “forget my project”, “what do you know about me?”.
+MERGEN writes or reads the database and reports what it holds. Sentences that
+fit no field become “Not 1”, “Not 2” and so on. Removing everything asks for a
+confirmation first. Passwords, card and ID numbers are refused. In a private
+chat the reply says that memory is off.
+
 Automatic capture is on by default in normal interactive chats. After a
 successful reply, simple statements such as “Projemin adı Kuzey” or
 “My project is now called Atlas” can update the profile directly.
@@ -42,6 +57,14 @@ form of address, project, occupation, employer, response language or style,
 tools, interests and long-term goals. The extractor reads only the original
 user message. Only short values grounded in the message are accepted. Extraction
 can miss or misinterpret details, especially in mixed or hypothetical messages.
+
+Plain statements about studies, dated exams and deadlines, long-term goals,
+favorites and named relatives are taken word for word right away. Questions,
+guesses, quotations and incomplete sentences are ignored.
+
+If the model cannot be reached, the message waits 30 seconds, then 2 minutes,
+10 minutes and an hour, also across restarts. After that it is dropped. An
+unreadable reply drops it at once.
 
 Submitting input interrupts a running extraction request. The model stays
 loaded. An in-flight GPU operation can still add latency. The CPU indexer
@@ -91,10 +114,47 @@ Long prompts leave less room for profile entries and history excerpts.
 Private sessions and one-shot requests do not use this profile.
 
 Deleting a chat preserves the profile. Forgetting a fact does not rewrite
-old messages that mention it. On replacement or removal, MERGEN excludes
-source turns and matching mentions from live context, retrieval and summaries.
-The filter operates on whole turns. It may miss paraphrases or hide unrelated
-text in the same turn. Use private mode for isolation.
+old messages that mention it. On replacement or removal, MERGEN keeps these
+turns out of live context, retrieval and summaries: the ones the value was
+learned from, your own statements of it as whole words, and questions about the
+field whose answer repeated it. “Where should we go” survives the removal of the
+tool Go. `turn_retired` records the reason. Setting the same value again brings
+the turns back. Paraphrases can be missed. Use private mode for isolation.
+
+### Hidden turns from older versions
+
+Older versions hid every turn that contained a replaced value and recorded no
+reason. The first start after the update copies `history.sqlite3` to
+`history.backup.sqlite3` next to it, then corrects the marks once
+(`PRAGMA user_version` 1). Without a copy nothing is changed. The rules are:
+
+- Web questions become searchable. Actions and attachments stay hidden from
+  search, and all three return to their own chat.
+- Another hidden turn stays hidden only if your message states or asks for a
+  profile fact that is not true in the current profile. All others return.
+- If such a fact becomes true again, its turn returns as well.
+
+The value of a deleted entry is unknown, so a statement of a field you had named
+yourself can return. To go back, close MERGEN and rename the copy. Deleting a
+chat also deletes the copy, because it still contains that chat.
+
+### When saving fails
+
+The chat stays open. MERGEN reopens the file and tries once more. After that it
+holds up to 50 turns in memory and saves them with the next one, in their own
+chats. Closing the app before then loses them.
+
+### Actions and context
+
+The chat model has no tools. Computer actions reach it as a labelled log with
+the result, never as its own words. If a reply still claims an action that is
+not in the log, MERGEN replaces it with a correction. This check covers the
+start of a reply and common wording only.
+
+The history budget uses an estimate of tokens fitted to the published Qwen
+vocabulary, and grows stricter if Ollama reports more. The context size is
+unchanged.
+
 After GPU setup, run `python -X utf8 python/check_personal_memory.py`
 to test migration, recall, edits, deletion and privacy in a temporary directory.
 Run `python -X utf8 python/check_auto_memory.py` for automatic capture and opt-out tests.

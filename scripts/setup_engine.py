@@ -20,6 +20,7 @@ ARCHIVE_SHA = "d6f7d3dd4f5d013553a78c1e78b2521fcf41d43dd2863e4596cdc046fe6036db"
 MANIFEST_SHA = "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67"
 CHAT_SHA = "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7"
 INSTRUCT_SHA = "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0"
+MAIN_SHA = "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"
 
 
 def digest(path):
@@ -92,7 +93,7 @@ def download(url, destination, expected_sha, size=None):
     print(f"Verified {destination.name}", flush=True)
 
 
-def main(with_model=False, with_chat=False, with_instruct=False):
+def main(with_model=False, with_chat=False, with_instruct=False, with_main=False):
     if sys.platform != "win32":
         raise RuntimeError("This installer targets Windows x64.")
     ENGINE.mkdir(parents=True, exist_ok=True)
@@ -116,7 +117,7 @@ def main(with_model=False, with_chat=False, with_instruct=False):
         marker.write_text(ARCHIVE_SHA + "\n", encoding="utf-8")
 
     print(f"Engine installed: {installed / 'ollama.exe'}", flush=True)
-    if not (with_model or with_chat or with_instruct):
+    if not (with_model or with_chat or with_instruct or with_main):
         print("Model download skipped. Add --with-model when ready to install the test model.", flush=True)
         return
 
@@ -126,6 +127,8 @@ def main(with_model=False, with_chat=False, with_instruct=False):
         install_model("qwen3", "4b", CHAT_SHA, "chat-model.json")
     if with_instruct:
         install_model("qwen3", "4b-instruct-2507-q4_K_M", INSTRUCT_SHA, "instruct-model.json")
+    if with_main:
+        install_model("qwen3.5", "4b-q4_K_M", MAIN_SHA, "qwen35-model.json")
 
 
 def install_model(family, tag, expected, config):
@@ -162,9 +165,11 @@ if __name__ == "__main__":
     parser.add_argument("--with-model", action="store_true", help="Also download the 398 MB Qwen test model")
     parser.add_argument("--with-chat", action="store_true", help="Cache Qwen3 4B Thinking (2.5 GB)")
     parser.add_argument("--with-instruct", action="store_true", help="Cache Qwen3 4B Instruct (2.5 GB)")
+    parser.add_argument("--with-main", action="store_true", help="Cache Qwen3.5 4B for chat, reasoning and images (3.3 GB)")
     args = parser.parse_args()
     try:
-        main(with_model=args.with_model, with_chat=args.with_chat, with_instruct=args.with_instruct)
+        main(with_model=args.with_model, with_chat=args.with_chat, with_instruct=args.with_instruct,
+             with_main=args.with_main)
     except (OSError, RuntimeError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
         print(f"Engine setup failed: {error}", file=sys.stderr)
         sys.exit(1)

@@ -289,6 +289,13 @@ fn run_session(
             }
             continue;
         }
+        if let Some(request) = mergen_core::memory_commands::parse(prompt) {
+            if let Some(reply) = chats.answer_memory(&mut session, prompt, &request)? {
+                println!("MERGEN  > {reply}\n");
+                last = None;
+                continue;
+            }
+        }
         match session_input::parse(prompt) {
             Some(Command::Exit) => break,
             Some(Command::Status) => {
@@ -311,6 +318,8 @@ fn run_session(
                 println!("Yeni gizli sohbet başlatıldı.");
                 continue;
             }
+            // The request turned out to be about something else.
+            Some(Command::Natural) => {}
             Some(command) => {
                 if chats.handle(command, &mut session)? {
                     last = None;
@@ -326,6 +335,10 @@ fn run_session(
         }
         let before = session.turns();
         let sent = Instant::now();
+        if let Some(reply) = mergen_core::acknowledgement(prompt, chats.is_private()) {
+            println!("MERGEN  > {reply}");
+            continue;
+        }
         let retain = !mergen_core::off_the_record(prompt);
         let context = chats.context(prompt, before, retain)?;
         if let Some(reply) = context.local {
@@ -337,8 +350,9 @@ fn run_session(
         }
         print_chunk("MERGEN  > ")?;
         let mut first = None;
+        let clean = (!retain).then(|| mergen_core::without_request(prompt));
         let result = session.send_with_context(
-            prompt,
+            clean.as_ref().and_then(|c| c.as_deref()).unwrap_or(prompt),
             &context.memories,
             retain,
             context.excerpt.as_deref(),

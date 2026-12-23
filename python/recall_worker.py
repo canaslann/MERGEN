@@ -196,9 +196,12 @@ class Index:
             return {"profile": ratings, "hits": []}
         # Search in bounded batches. Never mix a conversation's live tail
         # with recalled records or treat old model text as user facts.
+        # Web turns are questions with a sourced answer, not user facts, so
+        # they only answer a question about earlier conversations.
         query_words = words(query)
         cursor = self.db.execute("""
-            SELECT t.chat_id,r.turn_id,r.role,r.excerpt,r.embedding FROM recall_v1 r
+            SELECT t.chat_id,r.turn_id,r.role,r.excerpt,r.embedding,
+                EXISTS (SELECT 1 FROM turn_kinds k WHERE k.turn_id=t.id AND kind='web') FROM recall_v1 r
             JOIN turns t ON t.id=r.turn_id
             WHERE r.role=0 AND NOT EXISTS (
                 SELECT 1 FROM recall_hidden h WHERE h.turn_id=r.turn_id)
@@ -211,19 +214,25 @@ class Index:
             matrix = np.frombuffer(b"".join(row[4] for row in rows), dtype="<f2").reshape(len(rows), 384)
             scores = (matrix.astype(np.float32) @ vectors.T).max(axis=1)
             for i in scores.argsort()[-12:]:
-                chat, turn, role, excerpt, _ = rows[i]
+                chat, turn, role, excerpt, _, web = rows[i]
                 score = float(scores[i]) + lexical(query_words, excerpt)
                 threshold = .50 if req["explicit"] else (.62 if "?" in text else .78)
                 if score < threshold or normalized(excerpt) == normalized(text):
                     continue
                 # A question with a trailing formatting request is still a
                 # question. It cannot supply evidence for its own answer.
-                if "?" in excerpt or sensitive(excerpt):
+                if sensitive(excerpt) or (not req["explicit"] if web else "?" in excerpt):
                     continue
                 if turn not in best or score > best[turn]["score"]:
                     best[turn] = dict(chat=chat, turn=turn, role=role, text=excerpt, score=score)
-        hits = sorted(best.values(), key=lambda hit: (hit["score"], hit["turn"]), reverse=True)
-        return {"profile": ratings, "hits": hits[:1]}
+                    best[turn]["web"] = web
+        hits = sorted(best.values(), key=lambda hit: (hit["score"], hit["turn"]), reverse=True)[:1]
+        for hit in hits:
+            if hit.pop("web"):
+                reply, = self.db.execute("SELECT substr(answer,1,400) FROM turns WHERE id=?", (hit["turn"],)).fetchone()
+                if not sensitive(reply):
+                    hit["reply"] = reply
+        return {"profile": ratings, "hits": hits}
 
     def summary(self, active, query):
         # Extract representative passages. No generative pass and no new facts.
@@ -250,6 +259,17 @@ class Index:
         """, (active, active)).fetchall()
         selected = [dict(chat=active, turn=tid, role=role, text=text)
                     for tid, role, text in highlights(rows, 5)]
+        # What the app did belongs in a recap, even though search ignores it.
+        actions = self.db.execute("""
+            SELECT t.id,t.prompt,t.answer FROM turns t JOIN turn_kinds k ON k.turn_id=t.id
+            WHERE t.chat_id=? AND kind='action'
+            AND NOT EXISTS (SELECT 1 FROM turn_retired r WHERE r.turn_id=t.id)
+            ORDER BY t.id DESC LIMIT 3
+        """, (active,)).fetchall()
+        for tid, prompt, answer in actions:
+            text = " ".join(f"{prompt[:60]} -> {answer[:60]}".split())
+            if not sensitive(text):
+                selected.append(dict(chat=active, turn=tid, role=2, text=text))
         return {"hits":sorted(selected, key=lambda hit: hit["turn"])}
 
 

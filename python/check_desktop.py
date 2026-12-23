@@ -83,8 +83,7 @@ def check(home):
             doc=send("addFile",arg=str(path))["files"][0]
             assert "2031" in send("searchFile",arg="KAVUN-78")["hits"][0]["text"]
             assert send("askFile",arg="Teslim tarihi nedir?")["answer"]
-            assert send("dropFile",arg=doc["id"])["challenge"]["action"]=="dropFile"
-            assert not send("decision",approve=True)["files"] and path.exists()
+            assert not send("dropFile",arg=doc["id"])["files"] and path.exists()
             assert not send("history")
             text="Projemin adı Kuzey."
             chat=send("chat",prompt=text)

@@ -1,4 +1,4 @@
-"""Desktop-only in-memory extraction, passage selection and local voice input."""
+"""Desktop-only in-memory extraction and passage selection."""
 import base64
 import os
 import zlib
@@ -224,122 +224,6 @@ def passages(req, root=None):
     return result
 
 
-def speech_audio(samples):
-    """Remove DC and long quiet margins while preserving soft consonants."""
-    import numpy as np
-    if len(samples) < 4000:
-        return None
-    audio = samples.astype(np.float32) / 32768
-    audio -= audio.mean()
-    frames = audio[:len(audio)//320*320].reshape(-1, 320)
-    rms = np.sqrt(np.mean(frames ** 2, axis=1))
-    # Require more than a click. Keep 240 ms on either side of detected speech.
-    threshold = max(.00055, float(np.percentile(rms, 95)) * .045)
-    active = np.flatnonzero(rms >= threshold)
-    if len(active) < 6:
-        return None
-    start = max(0, (active[0]-12)*320)
-    stop = (active[-1]+13)*320
-    audio = audio[start:stop]
-    gain = min(24., .85 / max(.001, float(np.abs(audio).max())))
-    return np.pad(audio * gain, (1600, 3200))
-
-
-def speech_like(audio):
-    """Filter stationary noise, tones and very short bursts before decoding."""
-    import numpy as np
-    frames = audio[:len(audio)//320*320].reshape(-1, 320)
-    energy = np.sqrt(np.mean(frames**2,axis=1))
-    active = frames[energy > max(.003, np.percentile(energy,95)*.13)]
-    if len(active)<10:
-        return False
-    bins = np.abs(np.fft.rfft(active*np.hanning(320),axis=1))**2
-    power = bins.sum(axis=1)+1e-10
-    speech = bins[:,3:81].sum(axis=1)/power
-    peaked = bins.max(axis=1)/power
-    if np.count_nonzero((speech>.58)&(peaked<.66))<6:
-        return False
-    env=np.sqrt(np.mean(active**2,axis=1))
-    return np.std(env) > .11*np.mean(env)
-
-
-def transcribe_speech(engine, audio):
-    # Short clips can rank an unrelated language first. Compare the two
-    # supported spoken languages independently of the menu language.
-    _, scores = engine.auto_detect_language(audio)
-    primary, other = sorted(("tr", "en"), key=scores.get, reverse=True)
-
-    quality={}
-    def decode(language):
-        import math
-        segments = engine.transcribe(audio, language=language, translate=False, extract_probability=True)
-        probs = [getattr(s,"probability",math.nan) for s in segments if s.text.strip()]
-        quality[language]=min((p for p in probs if math.isfinite(p)),default=0.)
-        return " ".join(s.text.strip() for s in segments if s.text.strip()).strip()
-
-    text = decode(primary)
-    alternative = ""
-    if not text or scores[primary] < .60 or scores[other] > .20:
-        alternative = decode(other)
-    if not text:
-        text, alternative, primary = alternative, "", other
-    if not text:
-        return {"error":"noSpeech"}
-    import re
-    # Common subtitle hallucinations and decoder loops must never auto-send.
-    words = re.findall(r"\w+",text.casefold())
-    if not words or (len(words)>=6 and len(set(words))<=len(words)/3):
-        return {"error":"noSpeech"}
-    phrases = ("altyazı", "altyazi", "abone ol", "izlediğiniz için", "izlediginiz icin",
-               "thanks for watching", "please subscribe", "subtitles by", "müzik", "applause")
-    result = {"text":text, "language":primary}
-    if (quality[primary]<.56 or scores[primary]<.45 or scores[other]>.24 or
-            any(x in text.casefold().replace("i̇","i") for x in phrases) or
-            (audio is not None and len(words)>max(4,len(audio)/16000*5.5))):
-        result["review"]=True
-    if alternative and alternative.casefold() != text.casefold():
-        result["alternative"] = alternative
-    return result
-
-
-def speech_model(root, live=False):
-    # Only use installed weights. Live turns favor latency on a laptop CPU.
-    names = ["ggml-small.bin", "ggml-base.bin"]
-    model = next(root / name for name in names if (root / name).is_file())
-    sys.path.insert(0, str(root))
-    from pywhispercpp.model import Model
-    return Model(str(model), params_sampling_strategy=0 if live else 1,
-                 no_context=True, n_threads=4, no_speech_thold=.45, temperature_inc=0., print_progress=False, print_realtime=False,
-                 print_timestamps=False, redirect_whispercpp_logs_to=None)
-
-
-def dictation(req, root, engine=None):
-    if engine is None:
-        try:
-            engine = speech_model(root)
-        except StopIteration:
-            return {"error": "voiceMissing"}
-    import numpy as np
-    samples = np.frombuffer(base64.b64decode(req["data"], validate=True), dtype="<i2")
-    if len(samples) > 16000 * 65:
-        return {"error": "length"}
-    audio = speech_audio(samples)
-    if audio is None or not speech_like(audio):
-        return {"error": "noSpeech"}
-    return transcribe_speech(engine, audio)
-
-
-def speech_session(root):
-    engine = speech_model(root, live=True)
-    for line in sys.stdin.buffer:
-        try:
-            result = dictation(json.loads(line), root, engine)
-        except Exception:
-            result = {"error": "voiceMissing"}
-        print(json.dumps(result), flush=True)
-        del line, result
-
-
 def media(req, root):
     if req["op"] == "web":
         if "MERGEN_RECALL_WORKER" not in globals():
@@ -369,8 +253,6 @@ def media(req, root):
         return scan(req, unpack, report)
     if req["op"] == "index":
         return build_index(req["file"], root / "recall")
-    if req["op"] == "dictate":
-        return dictation(req, root / "voice")
     sys.path.insert(0, str(root / "documents"))
     if req["op"] == "extract":
         req["_vision"] = not req.get("ocrOnly") and (root / "ollama/vision-model.json").is_file()
@@ -383,5 +265,5 @@ if __name__ == "__main__":
     try:
         result = media(request, Path(sys.argv[1]))
     except Exception:
-        result = {"error":"voiceMissing" if request["op"] == "dictate" else "invalidFile"}
+        result = {"error":"invalidFile"}
     print(json.dumps(result, ensure_ascii=False))

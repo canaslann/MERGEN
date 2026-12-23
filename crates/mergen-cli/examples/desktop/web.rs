@@ -40,7 +40,7 @@ pub(super) fn enabled(req: &Value, prompt: &str) -> bool {
     }
 }
 
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.replace('İ', "i")
         .to_lowercase()
         .chars()
@@ -56,6 +56,35 @@ fn plain(text: &str) -> String {
             other => Some(other),
         })
         .collect()
+}
+
+/// "Nereye oluşturdun?" asks what MERGEN did. No page can know that.
+fn own_action(words: &[&str]) -> bool {
+    let done = |w: &&str| {
+        [
+            "olusturdun",
+            "actin",
+            "kapattin",
+            "kaydettin",
+            "koydun",
+            "tasidin",
+            "kopyaladin",
+            "sildin",
+            "yaptin",
+            "yazdin",
+            "indirdin",
+            "baslattin",
+        ]
+        .iter()
+        .any(|v| {
+            w.strip_prefix(v)
+                .is_some_and(|rest| ["", "iz", "uz", "mi", "mu"].contains(&rest))
+        })
+    };
+    words.iter().any(done)
+        || words
+            .windows(2)
+            .any(|w| matches!(w, ["did" | "have", "you"]))
 }
 
 fn list(text: &str) -> Vec<&str> {
@@ -104,6 +133,9 @@ fn needs_web(prompt: &str) -> bool {
     };
     let phrase = |set: &[&str]| set.iter().any(|p| q.contains(p));
 
+    if own_action(&words) {
+        return false;
+    }
     let asks = words.iter().any(|w| {
         w.starts_with("arastir")
             && !["arastirma", "arastirmam", "arastirmasi", "arastirmaci"].contains(w)
@@ -216,6 +248,9 @@ impl App {
         } else {
             let value = media::process(&json!({"op":"web","query":prompt}))
                 .unwrap_or_else(|_| json!({"items":[]}));
+            if super::canceled() {
+                return Err("canceled".into());
+            }
             self.web_cache = (value["fresh"] == false
                 && value["items"]
                     .as_array()
@@ -272,7 +307,8 @@ impl App {
             0
         } else {
             model = self.routed(req)?;
-            let session = self.load(model)?.conversation()?;
+            let mut session = self.load(model)?.conversation()?;
+            session.speak_replies(req["voice"] == true);
             let budget = (2050 - prompt.len()) / rows.len();
             let excerpts: Vec<_> = rows
                 .iter()
@@ -303,7 +339,9 @@ impl App {
                 web["day"].as_str().unwrap_or(""),
                 &excerpts,
                 |part| {
-                    first.get_or_insert(start.elapsed().as_millis());
+                    if !part.is_empty() {
+                        first.get_or_insert(start.elapsed().as_millis());
+                    }
                     answer.push_str(part);
                     chunk(part)
                 },
