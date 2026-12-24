@@ -57,3 +57,87 @@ export function parseActions(prompt:string):Action[]{
   }
   return result
 }
+
+export type Control={index:number,label:string,role:string,clickable:boolean,writable:boolean,scroll:boolean}
+const words=(s:string)=>fold(s).split(/[^\p{L}\p{N}]+/u).filter(w=>w.length>2)
+// "ayarları" and "Ayarlar" share their beginning.
+const alike=(a:string,b:string)=>a===b||Math.min(a.length,b.length)>3&&(a.startsWith(b)||b.startsWith(a)||a.length>5&&b.length>5&&a.slice(0,5)===b.slice(0,5))
+export const related=(a:string,b:string)=>{
+  const other=words(b)
+  return words(a).filter(w=>other.some(o=>alike(w,o))).length
+}
+// The model reads whole lines, the most relevant ones first. The worker takes 5000 bytes.
+export function controlList(items:Control[],prompt:string,limit=4800){
+  const size=new TextEncoder()
+  const lines:string[]=[]
+  let used=0
+  const ranked=items.map(item=>({item,score:related(item.label,prompt)})).sort((a,b)=>b.score-a.score||a.item.index-b.item.index)
+  for(const {item} of ranked){
+    const line=JSON.stringify([item.index,item.role,item.label.slice(0,60)])
+    used+=size.encode(line).length+1
+    if(used>limit)break
+    lines.push(line)
+  }
+  return lines.join('\n')
+}
+
+// A goal such as "Karanlık temayı aç" names no control. MERGEN then looks, acts
+// and looks again. Warnings, questions and console work never start that.
+export function mayPursue(prompt:string){
+  const text=plain(prompt)
+  return prompt.length<=300&&!/[\n\r]/.test(prompt)&&text.split(/\s+/).length>1&&!text.includes('?')&&
+    !/(?:^|\s)(?:never|don't|do not|not|without|sakin|yapma|tiklama|basma|yazma|silme|acma|kapatma|gonderme|nasil|how|if|eger|neden|why|nerede|where|what|which|hangi|ne|nedir|mi|mu|powershell|cmd|terminal|komut istemi|command prompt|regedit)(?=\s|[.,!]|$)/.test(text)
+}
+
+export type Step={kind:'click'|'fill'|'enter'|'down'|'up'|'done'|'none',index?:number|null,text?:string}
+// Things that are hard to take back. They run only if the user's own words ask for them.
+// The first pattern finds them on a button, the second in the user's request.
+const risky:[RegExp,RegExp][]=[
+  [/\b(?:sil|silin|kaldir|cope|cop|copu|bosalt|temizle|kaydetme|delete|remove|erase|discard|uninstall|trash|empty|clear|don.?t save)\b/,
+    /\b(?:sil|silin|siler|silmek|silebilir|kaldir\w*|cope|cop|copu|bosalt\w*|temizle\w*|kaydetmeden|delet\w*|remov\w*|eras\w*|discard|uninstall|trash|empty|clear|without saving)\b/],
+  [/\b(?:satin al|ode|odeme|odemeyi|odemeye|siparis|sepete|abone ol|buy|purchase|pay|payment|checkout|order|subscribe|donate)\b/,
+    /\b(?:satin al\w*|ode|oder|odeme\w*|siparis\w*|sepet\w*|abone|buy|purchase|pay|payment|checkout|order|subscribe|donate)\b/],
+  [/\b(?:gonder|yayinla|paylas|yanitla|send|publish|post|share|submit|reply|tweet)\b/,
+    /\b(?:gonder\w*|yayinla\w*|paylas\w*|yanitla\w*|send|publish|post|share|submit|reply|tweet)\b/],
+  [/\b(?:oturumu kapat|cikis|sign out|log ?out|sifirla|bicimlendir|format|reset|restart|shut down|yeniden baslat)\b/,
+    /\b(?:oturumu\w*|cikis\w*|sign out|log ?out|sifirla\w*|bicimlendir\w*|format\w*|reset|restart|shut down|yeniden baslat\w*)\b/],
+  [/\b(?:kapat|kapa|close|exit|quit)\b/,/\b(?:kapat\w*|kapa|close|exit|quit)\b/],
+  [/\b(?:yukle|kur|install|izin ver|allow|kabul et|accept|agree|degistir|replace|overwrite|uzerine yaz)\b/,
+    /\b(?:yukle\w*|kur|kurar|kurulum\w*|install|izin ver\w*|allow|kabul\w*|accept|agree|degistir\w*|replace|overwrite|uzerine yaz\w*)\b/],
+  // Whatever the window is asking, the user has not seen the question.
+  [/\b(?:evet|yes|onayla|confirm)\b/,/\b(?:evet|yes|onayla\w*|confirm)\b/],
+]
+export const riskyFor=(goal:string,label:string)=>risky.some(([shown,asked])=>shown.test(fold(label))&&!asked.test(fold(goal)))
+
+// Small models mix up a few steps in the same way each time. The meaning is clear,
+// so it is put right here. checkStep still judges the result.
+export function settle(goal:string,step:Step,item?:Control,last?:{kind:string,item?:Control}):Step{
+  if(step.kind==='click'&&item&&!item.clickable&&item.writable&&step.text)return {...step,kind:'fill'}
+  // A click only selects a file. Choosing it again, or stopping right after,
+  // means that it should open. After that, the same choice adds nothing.
+  if(last?.item?.role==='ListItem'&&(step.kind==='done'||step.kind==='click'&&item?.label===last.item.label)){
+    if(last.kind==='click'&&/\b(?:ac|acar|acin|open|git|gir)\b/.test(fold(goal))&&related(last.item.label,goal))return {kind:'enter'}
+    if(last.kind==='enter')return {kind:'done'}
+  }
+  return step
+}
+// Decide in code what the model may do. Its answer is only a suggestion.
+export function checkStep(goal:string,step:Step,item?:Control,last?:Control):'ok'|'risky'|'text'|'none'{
+  if(step.kind==='enter'){
+    if(!last||!/\b(?:ara|arat|bul|ac|git|gir|gonder|search|find|open|go|enter|send|look)\b/.test(fold(goal)))return 'none'
+    // Enter opens the selected item, which may be a program.
+    if(/^(?:ListItem|TreeItem|DataItem)$/.test(last.role)&&!related(last.label,goal))return 'none'
+    return 'ok'
+  }
+  if(!item)return 'none'
+  if(step.kind==='click'){
+    if(!item.clickable||!item.label)return 'none'
+    return riskyFor(goal,item.label)?'risky':'ok'
+  }
+  if(step.kind==='fill'){
+    if(!item.writable||!step.text?.trim())return 'none'
+    // Never type anything the user did not say.
+    return fold(goal).includes(fold(step.text))?'ok':'text'
+  }
+  return (step.kind==='down'||step.kind==='up')&&item.scroll?'ok':'none'
+}

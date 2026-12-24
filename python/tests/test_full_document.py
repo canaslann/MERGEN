@@ -30,6 +30,15 @@ class Analysis(unittest.TestCase):
                 self.assertIn(r["text"], parts[r["part"]-1][1])
                 self.assertEqual(r["page"], r["part"])
 
+    def test_turkish_capitals(self):
+        parts = [[1, "Genel bilgiler ve uzun bir tanıtım metni burada, toplam 12 madde."],
+                 [2, "YILLIK İZİN 14 GÜN"], [3, "Diğer konular hakkında genel bilgiler, toplam 34 madde."]]
+        # One range, so only the matching words can favour the short line.
+        docs = [{"name": "a", "parts": [[1, " ; ".join(t for _, t in parts)]]}]
+        for prompt in ("yıllık izin", "YILLIK İZİN", "Yıllık İzin"):
+            row, = analyze({"prompt": prompt, "files": docs}, unpack, lambda *a: None)[0]["sections"]
+            self.assertIn("YILLIK İZİN", row["text"])
+
     def test_headers_and_compressed_input(self):
         parts = [[1,"# Introduction. The estimated cost is 700 USD."],
                  [24,"## Riskler. Teslim tarihi 7 Ekim."]]

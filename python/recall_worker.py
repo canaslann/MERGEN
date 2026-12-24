@@ -328,6 +328,7 @@ def main():
                 result["indexing"] = documents_pending
             except Exception:
                 result = {"fallback": True}
+            result["id"] = job.get("id")
             print(json.dumps(result), flush=True)
         elif "index" in job:
             index.compacting = False
@@ -347,6 +348,7 @@ def main():
                 result["pending"] = pending
             except Exception as error:
                 result = {"error": type(error).__name__}
+            result["id"] = job.get("id")
             print(json.dumps(result, allow_nan=False), flush=True)
 
 

@@ -1,17 +1,28 @@
-import {useEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useRef,useState} from 'react'
 import {AlarmClock,Check,Play,Plus,Trash2,X} from 'lucide-react'
-import {rpc,actionName} from './chat'
+import {rpc,taskRpc,onTasksDue,actionName,type TaskList} from './chat'
 import {fold} from './screenPlan'
 import type {Step} from './intent.ts'
 import {targetOf} from './actions.ts'
 
-type Routine={id:string,title:string,prompt:string,steps?:Step[],due?:number,daily?:boolean,auto?:boolean}
-type Props={tr:boolean,blocked:boolean,close:()=>void,visible:boolean,last?:string,run:(q:string,steps?:Step[])=>Promise<string|undefined>}
-const key='mergen.routines.v1'
+type Routine={id:string,title:string,prompt:string,steps?:Step[],due?:number,daily?:boolean,auto?:boolean,last?:string}
+type Due=TaskList['due'][number]
+type Props={tr:boolean,blocked:boolean,close:()=>void,visible:boolean,covered:boolean,last?:string,run:(q:string,steps?:Step[])=>Promise<boolean>}
+// Earlier versions kept tasks in the browser profile.
+const key='mergen.routines.v1',backup='mergen.routines.v1.backup'
 function initial():Routine[]{
   try{const rows=JSON.parse(localStorage.getItem(key)||'[]')
     return Array.isArray(rows)?rows.filter(row=>row&&typeof row.title==='string'&&typeof row.prompt==='string'&&row.prompt.trim()&&typeof row.id==='string'&&(!row.steps||validSteps(row.steps))&&(!row.due||Number.isFinite(row.due))).slice(0,50):[]
   }catch{return []}
+}
+// The last list from the scheduler, for starting a task by its name.
+let known:Routine[]|undefined
+async function load(){
+  const old=localStorage.getItem(key)
+  if(old===null)return taskRpc({op:'list'})
+  const list=await taskRpc({op:'import',tasks:initial()})
+  try{localStorage.setItem(backup,old);localStorage.removeItem(key)}catch{/* The import ignores rows it already has. */}
+  return list
 }
 // Actions that are safe to start at a set time without anyone watching.
 const unattended=new Set(['openApp','webLink','openFolder','openSettings','volume','media'])
@@ -27,17 +38,21 @@ export function validSteps(steps:Step[]|undefined):steps is Step[]{
     (s.url===undefined||s.url.startsWith('https://'))&&
     (!['openApp','closeApp','typeText'].includes(s.op)||!!s.app?.trim())&&(s.op!=='musicSearch'||!!s.content?.trim()))
 }
+// Saved steps are checked again. A changed file must not start anything new.
+const runnable=(row:Routine)=>row.steps===undefined||validSteps(row.steps)
 const automatable=(steps?:Step[])=>!!steps?.length&&validSteps(steps)&&steps.every(s=>unattended.has(s.op))
 export function namedTask(input:string){
   const words=fold(input).replace(/[.!?]+$/,'')
   const name=words.match(/^(.+?) gorevini (?:calistir|baslat)$/)?.[1]||words.match(/^run task (.+)$/)?.[1]
   if(!name)return
-  const rows=initial().filter(r=>fold(r.title)===name)
+  const rows=(known||initial()).filter(r=>fold(r.title)===name)
   return rows.length===1?rows[0]:null
 }
-export function Routines({tr,blocked,close,visible,last,run}:Props){
+export function Routines({tr,blocked,covered,close,visible,last,run}:Props){
   const t=(a:string,b:string)=>tr?a:b
-  const [rows,set]=useState(initial)
+  const [rows,set]=useState<Routine[]>(()=>known||[])
+  const [dues,wait]=useState<Due[]>([])
+  const [offline,lose]=useState(false)
   const [title,name]=useState('')
   const [prompt,type]=useState('')
   const [due,schedule]=useState('')
@@ -46,8 +61,9 @@ export function Routines({tr,blocked,close,visible,last,run}:Props){
   const [note,warn]=useState('')
   const [candidate,learn]=useState<{prompt:string,steps:Step[]}>()
   const [steps,choose]=useState<Step[]>()
-  const [ready,notify]=useState<Routine>()
+  const [trouble,tell]=useState('')
   const running=useRef(false)
+  const [active,work]=useState(false)
   const current=useRef(run)
   current.current=run
   useEffect(()=>{
@@ -58,47 +74,89 @@ export function Routines({tr,blocked,close,visible,last,run}:Props){
     window.addEventListener('mergen-completed',completed)
     return ()=>window.removeEventListener('mergen-completed',completed)
   },[])
-  function save(next:Routine[]){
-    try{localStorage.setItem(key,JSON.stringify(next));set(next);return true}
-    catch{warn(t('Yerel kayıt başarısız.','Local storage unavailable.'));return false}
+  const show=useCallback((list:TaskList)=>{
+    known=list.tasks as Routine[]
+    set(known);wait(list.due);lose(false)
+    return list
+  },[])
+  useEffect(()=>{
+    let open=true
+    const off=onTasksDue(show)
+    const start=(tries:number)=>void load().then(list=>{
+      if(!open)return
+      show(list)
+      if(list.skipped)warn(t(list.skipped+' eski görev aktarılamadı.',list.skipped+' older tasks could not be moved.'))
+    }).catch(()=>{
+      if(!open)return
+      lose(true)
+      if(tries<5)setTimeout(()=>{if(open)start(tries+1)},2000*(tries+1))
+    })
+    start(0)
+    return ()=>{open=false;off()}
+  },[])
+  async function change(request:object){
+    try{show(await taskRpc(request));return true}
+    catch(e){
+      warn(e==='duplicate'?t('Bu ad zaten var. Başka bir ad seç.','Choose a unique name.'):
+        e==='full'?t('En fazla 50 görev.','Maximum 50 tasks.'):
+        e==='length'?t('Görev çok uzun.','The task is too long.'):t('Yerel kayıt başarısız.','Local storage unavailable.'))
+      return false
+    }
   }
-  async function execute(row:Routine){
+  const failure=(row:Routine)=>t('“'+row.title+'” tamamlanamadı. Sohbetteki sonuca bak.','“'+row.title+'” did not finish. See the result in the chat.')
+  async function execute(row:Routine,due?:Due,automatically=false){
     if(blocked||running.current||document.querySelector('dialog[open]'))return
     running.current=true
+    work(true);tell('')
+    let begun=false
     try{
       const policy=await rpc<{paused:boolean}>({op:'permissions'})
-      if(policy.paused){notify(row);warn(t('Araçlar durduruldu.','Tools paused.'));return}
-      if(row.steps&&!validSteps(row.steps))return
-      notify(undefined);close()
-      const reply=await current.current(row.prompt,row.steps)
-      if(!reply)notify(row)
-    }catch{notify(row);warn(t('Görev başlatılamadı.','Task unavailable.'))}
-    finally{running.current=false}
+      if(policy.paused){tell(t('Araçlar durduruldu.','Tools paused.'));return}
+      if(!runnable(row)){tell(t('Bu görevin adımları geçersiz. Görevi yeniden oluştur.','This task has invalid steps. Create it again.'));return}
+      if(due){
+        // Claim it first, so a reload cannot run the same reminder twice.
+        show(await taskRpc({op:'begin',firing:due.id,again:!automatically}))
+        begun=true
+      }
+      close()
+      const ok=await current.current(row.prompt,row.steps)
+      if(due)show(await taskRpc({op:'seen',firing:due.id,result:ok?'ok':'failed'}))
+      if(!ok)tell(failure(row))
+    }catch(e){
+      if(e==='handled')return
+      if(begun)void taskRpc({op:'seen',firing:due!.id,result:'failed'}).then(show).catch(()=>{})
+      tell(t('Görev başlatılamadı.','Task unavailable.'))
+    }
+    finally{running.current=false;work(false)}
   }
+  const queue=dues.flatMap(due=>{const row=rows.find(r=>r.id===due.task);return row?[{due,row}]:[]})
+  const unattendedDue=()=>queue.find(({due,row})=>!due.result&&row.auto===true&&automatable(row.steps)&&Date.now()-due.due<120000)
   useEffect(()=>{
-    if(blocked||visible||ready)return
-    const timer=setInterval(()=>{
-      if(running.current||document.querySelector('dialog[open]'))return
-      const row=rows.find(r=>r.due&&r.due<=Date.now())
-      if(!row)return
-      const next=new Date()
-      const at=new Date(row.due!)
-      next.setHours(at.getHours(),at.getMinutes(),0,0)
-      if(next.getTime()<=Date.now())next.setDate(next.getDate()+1)
-      if(!save(rows.map(r=>r===row?{...r,due:r.daily?next.getTime():undefined}:r)))return
-      if(row.auto===true&&automatable(row.steps)&&Date.now()-row.due!<120000)void execute(row)
-      else notify(row)
-    },5000)
+    if(blocked||visible||!unattendedDue())return
+    // An open question or another task may still be in the way.
+    const attempt=()=>{const next=unattendedDue();if(next)void execute(next.row,next.due,true)}
+    attempt()
+    const timer=setInterval(attempt,3000)
     return ()=>clearInterval(timer)
-  },[blocked,visible,ready,rows])
-  if(!visible)return ready&&!blocked?<div className="taskDue" role="status"><AlarmClock/>{ready.title}<button onClick={()=>void execute(ready)}><Play/>{t('Başlat','Start')}</button><button aria-label={t('Kapat','Dismiss')} onClick={()=>notify(undefined)}><X/></button></div>:null
+  },[blocked,visible,dues,rows])
+  const first=queue[0]
+  const status=first&&(first.due.result==='failed'?t('Tamamlanamadı','Did not finish'):
+    first.due.result==='started'?active?t('Çalışıyor','Running'):t('Yarıda kalmış olabilir','May have been interrupted'):
+    Date.now()-first.due.due>120000?new Date(first.due.due).toLocaleString(tr?'tr-TR':'en-US',{dateStyle:'short',timeStyle:'short'}):'')
+  const bar=!covered&&(first||trouble)?<div className={visible?'taskDue inPanel':'taskDue'} role="status"><AlarmClock/>
+    <span>{first?first.row.title:trouble}<small>{first&&[status,trouble&&!first.due.result&&trouble,queue.length>1&&'+'+(queue.length-1)].filter(Boolean).join(' · ')}</small></span>
+    {first&&<button disabled={blocked||active} title={blocked?t('Önce açık işi veya taslağı bitir.','Finish the current reply or draft first.'):undefined} onClick={()=>void execute(first.row,first.due)}><Play/>{t('Başlat','Start')}</button>}
+    <button aria-label={t('Kapat','Dismiss')} disabled={!!first&&active} onClick={()=>{tell('');if(first)void change({op:'seen',firing:first.due.id,result:'dismissed'})}}><X/></button></div>:null
+  if(!visible)return bar
   return <section className="desk">
     <div className="deskHead"><AlarmClock/><b>{t('Görevler','Tasks')}</b><button onClick={close} aria-label={t('Kapat','Close')}><X/></button></div>
     <div className="deskBody">
+      {bar}
+      {offline&&<small role="alert">{t('Zamanlayıcıya ulaşılamıyor. Hatırlatmalar şu an çalışmıyor.','The scheduler is unavailable. Reminders are not running.')}</small>}
       <small>{t('Bu cihazda saklanır. Zamanlama MERGEN açıkken çalışır.','Saved locally. Scheduling runs while MERGEN is open.')}</small>
       {candidate&&<button className="suggest" onClick={()=>{type(candidate.prompt);choose(candidate.steps);name(candidate.prompt.slice(0,42));automatic(false)}}><Plus/>{t('Başarılı adımları kullan','Reuse successful steps')}</button>}
       {last&&<button className="suggest" onClick={()=>{type(last);choose(undefined);automatic(false)}}>{t('Son isteği kullan','Use last request')}</button>}
-      <form onSubmit={e=>{
+      <form onSubmit={async e=>{
         e.preventDefault()
         const stamp=due?Date.parse(due):undefined
         if(due&&(!stamp||stamp<=Date.now()))return warn(t('Gelecek bir zaman seç.','Select a future time.'))
@@ -106,7 +164,7 @@ export function Routines({tr,blocked,close,visible,last,run}:Props){
         const label=title.trim()||prompt.trim().slice(0,45)
         if(rows.some(r=>fold(r.title)===fold(label)))return warn(t('Bu ad zaten var. Başka bir ad seç.','Choose a unique name.'))
         const row={id:crypto.randomUUID(),title:label,prompt:prompt.trim(),steps,due:stamp,daily,auto}
-        if(!row.prompt||!save([row,...rows]))return
+        if(!row.prompt||!await change({op:'add',task:row}))return
         name('');type('');schedule('');choose(undefined);repeat(false);automatic(false);warn(t('Kaydedildi.','Saved.'))
       }}>
         <input placeholder={t('Görev adı','Task title')} maxLength={65} value={title} onChange={e=>name(e.target.value)}/>
@@ -120,12 +178,14 @@ export function Routines({tr,blocked,close,visible,last,run}:Props){
       <small role="status">{note}</small>
       {rows.map(row=><div key={row.id} className="chosen">
         <b>{row.title}</b><p>{row.prompt}</p>
-        {row.steps?.map((s,i)=><small key={i}>{i+1}. {actionName(s.op,tr)} · {targetOf(s,tr)}</small>)}
+        {runnable(row)&&row.steps?.map((s,i)=><small key={i}>{i+1}. {actionName(s.op,tr)} · {targetOf(s,tr)}</small>)}
         <small>{tr?'“'+row.title+' görevini çalıştır”':'“Run task '+row.title+'”'}</small>
+        {row.last==='failed'&&<small>{t('Son çalıştırma tamamlanamadı','The last run did not finish')}</small>}
+        {!runnable(row)&&<small>{t('Adımlar geçersiz, çalıştırılamaz','Invalid steps, cannot run')}</small>}
         {row.auto&&row.due&&<small>{t('Otomatik başlatma açık','Auto-start on')}</small>}
         {row.due&&<small>{new Date(row.due).toLocaleString(tr?'tr-TR':'en-US')} {row.daily?'↻':''}</small>}
         <div className="duo"><button disabled={blocked} onClick={()=>void execute(row)}><Play/>{t('Başlat','Run')}</button>
-        <button onClick={()=>{if(save(rows.filter(r=>r!==row))&&ready?.id===row.id)notify(undefined)}} aria-label={t('Görevi kaldır','Remove task')}><Trash2/></button></div>
+        <button onClick={()=>void change({op:'remove',id:row.id})} aria-label={t('Görevi kaldır','Remove task')}><Trash2/></button></div>
       </div>)}
     </div>
   </section>

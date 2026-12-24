@@ -34,6 +34,7 @@ let speechQueue = Promise.resolve()
 const speechOps=new Set(['microphone','hear','dictate','speak','voiceEnd'])
 export type Heard={speech?:boolean,partial?:string,interrupt?:boolean,maybe?:boolean,noise?:boolean,final?:{text:string,language:'tr'|'en'}}
 let generation=0
+let requests=0
 let interrupt:(()=>void)|undefined
 // The last known answer to "may changes run without a question?".
 let confirms='direct'
@@ -70,7 +71,11 @@ export function rpc<T>(request:object|string, signal?:AbortSignal, append?:(text
   const epoch=generation
   if(typeof request==='object' && document.querySelector('.app.private'))request={...request,private:true}
   const speech=typeof request==='object'&&'op' in request&&speechOps.has(String(request.op))
-  const say=(data:object)=>host!.postMessage(speech?'speech:'+JSON.stringify(data):data)
+  // Answers repeat this number. The one to a cancelled request may still be on
+  // its way when the next request starts. The number has to come first.
+  const rid=typeof request==='object'&&!speech?++requests:undefined
+  if(rid)request={rid,...request as object}
+  const say=(data:object)=>host!.postMessage(speech?'speech:'+JSON.stringify(data):rid?{rid,...data}:data)
   // A speech request cannot be taken back. Forget its reply and keep the pipe in order.
   let settled=Promise.resolve()
   function run() {
@@ -82,7 +87,7 @@ export function rpc<T>(request:object|string, signal?:AbortSignal, append?:(text
         (request.op==='extract'||request.op==='chat')?JSON.stringify(request):''
       let offset=0
       function post(){
-        if(body.length<=limit)return typeof request==='string'?host!.postMessage(request):say(request)
+        if(body.length<=limit)return host!.postMessage(typeof request==='object'&&speech?'speech:'+JSON.stringify(request):request)
         let end=Math.min(offset+limit,body.length)
         if(end<body.length && /[\uD800-\uDBFF]/.test(body[end-1]))end--
         const part=body.slice(offset,end)
@@ -110,7 +115,8 @@ export function rpc<T>(request:object|string, signal?:AbortSignal, append?:(text
         reject('network')
       }
       function receive({data}:MessageEvent){
-        if((data.lane==='speech')!==speech)return
+        if(data.lane==='tasks'||(data.lane==='speech')!==speech)return
+        if(!speech&&data.rid!=null&&data.rid!==rid)return
         if(data.more && offset<body.length){post();return}
         if(data.done && data.result?.challenge){
           const {tool,detail,action}=data.result.challenge
@@ -171,6 +177,30 @@ export function rpc<T>(request:object|string, signal?:AbortSignal, append?:(text
   const job=queue.then(run)
   queue=job.then(()=>{},()=>{})
   return job
+}
+// Reminders have their own small worker. Replies carry the number of their
+// request, and due reminders arrive without one.
+export type TaskList={tasks:unknown[],due:{id:number,task:string,due:number,result:string|null}[],skipped?:number}
+let taskCount=0
+export function taskRpc(request:object):Promise<TaskList>{
+  return new Promise((resolve,reject)=>{
+    if(!desktop||!host)return reject('network')
+    const rid=++taskCount
+    const timer=setTimeout(()=>finish(()=>reject('network')),15000)
+    function finish(settle:()=>void){clearTimeout(timer);host!.removeEventListener('message',receive);settle()}
+    function receive({data}:MessageEvent){
+      if(data.lane!=='tasks'||data.event)return
+      // An error without a number means the worker itself is gone.
+      if(data.rid===rid||data.error&&data.rid==null)finish(()=>data.error?reject(data.error):resolve(data.result))
+    }
+    host.addEventListener('message',receive)
+    host.postMessage('tasks:'+JSON.stringify({...request,rid}))
+  })
+}
+export function onTasksDue(listen:(list:TaskList)=>void){
+  const receive=({data}:MessageEvent)=>{if(data.lane==='tasks'&&data.event==='due')listen(data.result)}
+  host?.addEventListener('message',receive)
+  return ()=>host?.removeEventListener('message',receive)
 }
 // Finish the current answer early but keep what was already said.
 export function cutAnswer(){host?.postMessage('cut')}
@@ -305,7 +335,7 @@ export async function stream(prompt:string,chat:Chat,files:Attachment[],secret:b
 }
 
 export function toolName(tool:string,tr:boolean){
-  const names:Record<string,string[]>={screen:['Ekran denetimi','Screen control'],hermes:['Hermes','Hermes'],web:['Web','Web'],files:['Dosyalar','Files'],microphone:['Mikrofon','Microphone'],clipboard:['Pano','Clipboard'],apps:['Uygulamalar','Apps'],terminal:['Terminal','Terminal']}
+  const names:Record<string,string[]>={screen:['Ekran denetimi','Screen control'],hermes:['Adım seçimi','Step planning'],web:['Web','Web'],files:['Dosyalar','Files'],microphone:['Mikrofon','Microphone'],clipboard:['Pano','Clipboard'],apps:['Uygulamalar','Apps'],terminal:['Terminal','Terminal']}
   return names[tool]?.[tr?0:1]||tool
 }
 export function actionName(action:string,tr:boolean){
@@ -630,7 +660,7 @@ export function reviewPlan(summary:string,signal:AbortSignal,tr:boolean){
     const dialog=document.createElement('dialog')
     dialog.className='panel'
     const title=document.createElement('h2')
-    title.textContent=tr?'Hermes görev planı':'Hermes task plan'
+    title.textContent=tr?'Görev planı':'Task plan'
     const body=document.createElement('p')
     body.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere'
     body.textContent=summary

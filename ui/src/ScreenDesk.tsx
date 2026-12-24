@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {ArrowDown,ArrowUp,AudioLines,Eye,Maximize2,Minimize2,MousePointer2,RefreshCw,Scan,Square,X} from 'lucide-react'
 import {rpc,needsReview} from './chat'
-import {parseActions,fold,type Action} from './screenPlan'
+import {parseActions,fold,controlList,mayPursue,checkStep,settle,riskyFor,type Action,type Step} from './screenPlan'
 import {LiveVoice} from './LiveVoice'
 
 type Target={hwnd:number,pid:number,born:number,title:string,app:string}
@@ -128,15 +128,15 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
     }
     if(direct.length>1||!options.length)return
     if(!input)return options.length===1?options[0]:undefined
-    const ranked=options.sort((a,b)=>Number(!!b.label&&input.includes(fold(b.label)))-Number(!!a.label&&input.includes(fold(a.label))))
-    const context=ranked.map(c=>JSON.stringify([c.index,c.role,c.label.slice(0,50)])).join('\n').slice(0,1200)
+    const context=controlList(options,prompt)
     const result=await rpc<{choices:number[]}>({op:'screenPlan',private:true,prompt,context},signal)
     if(result.choices.length===1)return options.find(i=>i.index===result.choices[0])
   }
-  async function execute(prompt:string){
+  async function execute(prompt:string,spoken=false){
     if(!target||!frame)return
     change(prompt);follow(false)
     const actions=parseActions(prompt)
+    if(!actions.length&&!spoken&&mayPursue(prompt))return pursue(prompt)
     if(!actions.length){
       const note=t('Bunu anlayamadım. Örnek: Arama alanına Ankara yaz ve enter’a bas.','I did not get that. Try: Type Ankara into Search and press Enter.')
       tell(note);return note
@@ -156,6 +156,8 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
           if(!hit)return status+t(' · Hedef bulunamadı. Öğeyi elle seç veya isteğini değiştir.',' · No unique target. Select a control or change the task.')
         }
         if(hit)choose(hit)
+        // The named control was missing and the model offered this one instead.
+        if(hit&&step.kind==='click'&&riskyFor(prompt,hit.label))return status+' · '+t('En yakın öğe: ','Closest control: ')+hit.label+t('. İstediğin buysa kendin tıkla.','. Click it yourself if that is the one.')
         if(step.kind==='fill')filled=hit
         if(signal.aborted)throw 'permission'
         const result=await rpc<{verified:boolean}>({op:'screenAct',kind:step.kind,target,identity:hit?.identity,text:step.text||'',private:true},signal)
@@ -173,6 +175,52 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
       }
       if(uncertain)return t('Adımlar uygulandı. Tıklamaların sonucunu pencereden kontrol et.','Actions sent. Review the clicks in the window.')
       return done+t(' adım doğrulandı.',' steps verified.')
+    })
+  }
+  // Look, choose one step, act, look again. Every step goes through the same
+  // permission and window checks as a click made by hand.
+  async function pursue(goal:string){
+    if(!target)return
+    return run(t('Pencereye bakılıyor','Looking at the window'),async signal=>{
+      const done:string[]=[]
+      const tried=new Set<string>()
+      let current=await read(target,signal)
+      let last:Item|undefined,before=''
+      const sofar=()=>done.length?t(' Yapılanlar: ',' Done so far: ')+done.length+t(' adım.',' steps.'):''
+      for(let turn=1;turn<=8;turn++){
+        wait(turn+' / 8 · '+t('Sonraki adım seçiliyor','Choosing the next step'))
+        const context=controlList(current.items.filter(i=>usable(i)&&(i.label||i.scroll)),goal)
+        if(!context)return t('Bu pencere öğelerini Windows’a bildirmiyor. ','This window does not expose its controls. ')+sofar()
+        const chosen=await rpc<Step>({op:'screenStep',private:true,prompt:goal,window:target.title.slice(0,200),context,done},signal)
+        if(signal.aborted)throw 'permission'
+        const step=settle(goal,chosen,current.items.find(i=>i.index===chosen.index),{kind:before,item:last})
+        if(step.kind==='done')return done.length?t('Bitti görünüyor. Sonucu pencereden kontrol et.','This looks finished. Check the result in the window.')+sofar():
+          t('Yapılacak bir adım bulamadım. Pencere zaten istediğin durumda olabilir.','I found nothing to do. The window may already be as you want.')
+        const item=step.kind==='enter'?last&&current.items.find(i=>i.identity===last!.identity)||last:current.items.find(i=>i.index===step.index)
+        const verdict=step.kind==='none'?'none':checkStep(goal,step,item,last)
+        const name=item?.label||item?.role||''
+        if(verdict==='risky'){
+          choose(item!)
+          return '“'+name+'” '+t('düğmesinden önce durdum. İsteğinde bu yoktu. İstiyorsan kendin tıkla.','is where I stopped. You did not ask for it. Click it yourself if you want it.')+sofar()
+        }
+        if(verdict==='text')return t('Yazılacak metni isteğinde bulamadım. Metni tırnak içinde yaz.','I could not find the text to type in your request. Put it in quotes.')+sofar()
+        const mark=step.kind+'|'+(item?.identity||'')+'|'+(step.text||'')+'|'+JSON.stringify(current.items)
+        const again=done.slice(-2).filter(d=>d.startsWith((step.kind+' '+name).slice(0,120))).length===2&&step.kind==='click'
+        if(verdict==='none'||again||tried.has(mark))return t('Sonraki adımı bulamadım. Öğeyi elle seçebilir veya isteğini daha açık yazabilirsin.','I could not find the next step. Select a control or describe it more precisely.')+sofar()
+        tried.add(mark)
+        const status=step.kind+' · '+name
+        wait(turn+' / 8 · '+status)
+        if(item)pick(item)
+        const result=await rpc<{verified:boolean}>({op:'screenAct',kind:step.kind,target,identity:item?.identity,text:step.kind==='fill'?step.text!.trim():'',private:true},signal)
+        await new Promise(resolve=>setTimeout(resolve,600))
+        const next=await read(target,signal)
+        const changed=JSON.stringify(current.items)!==JSON.stringify(next.items)
+        done.push((step.kind+' '+name).slice(0,120)+(step.kind==='fill'?' = '+step.text!.trim().slice(0,80):'')+(result.verified||changed?' (worked)':' (no visible change)'))
+        record(old=>[...old.slice(-7),status])
+        if(item&&step.kind!=='down'&&step.kind!=='up'){last=item;before=step.kind}
+        current=next
+      }
+      return t('8 adımda durdum. Pencereyi kontrol et, gerekirse kalan kısmı yaz.','I stopped after 8 steps. Check the window and describe what is left.')
     })
   }
   async function ask(prompt:string,visual=false){
@@ -251,7 +299,7 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
           <button disabled={!!busy} aria-pressed={voice} onClick={()=>{follow(false);talk(!voice)}} aria-label={t('Sesle yönlendir','Voice guidance')}><AudioLines/></button>
         </div>
         {voice&&<LiveVoice tr={tr} id={mic} activity={activity} close={()=>talk(false)} interrupt={stop}
-          ask={q=>parseActions(q).length?execute(q):ask(q,/(?:görüyorsun|açıkla|oku|describe|read|explain)/iu.test(q))}/>}
+          ask={q=>parseActions(q).length?execute(q,true):ask(q,/(?:görüyorsun|açıkla|oku|describe|read|explain)/iu.test(q))}/>}
       </>}
       <div role="status" className="deskStatus">{busy||info}
         {busy&&<button onClick={stop}><Square/>{t('Durdur','Stop')}</button>}

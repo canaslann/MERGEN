@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {plan,read,mayAct,looksLikeAction} from './src/intent.ts'
-import {parseActions} from './src/screenPlan.ts'
+import {parseActions,controlList,mayPursue,checkStep,settle} from './src/screenPlan.ts'
 import {abilities,asksAbilities} from './src/abilities.ts'
 for(const {text,action} of JSON.parse(readFileSync(new URL('../tests/routing.json',import.meta.url),'utf8'))){
   const steps=plan(text),reading=read(text)
@@ -220,3 +220,43 @@ for(const [input,...expected] of [
 for(const input of ['Click Next then do not click Buy','Click OK then run something','Sakın Sil düğmesine tıkla','Ara düğmesine tıklama','open powershell','Ayarlar nerede?','Bu düğmeye nasıl tıklarım'])
   assert.deepEqual(parseActions(input),[],input)
 console.log('Screen request checks passed')
+
+// What the window model gets to see, and what its answer may do.
+{
+  const many=Array.from({length:120},(_,index)=>({index,label:'Öğe çok uzun bir ad '+index,role:'ListItem',clickable:true,writable:false,scroll:false}))
+  many[119].label='Ayarlar'
+  const list=controlList(many,'ayarları göster')
+  assert.ok(new TextEncoder().encode(list).length<=4800)
+  assert.equal(JSON.parse(list.split('\n')[0])[0],119)
+  for(const line of list.split('\n'))JSON.parse(line)
+  for(const goal of ['karanlık temayı aç','Alt klasör klasörünü aç','search for Ankara and open the first result','bana ödev dosyasını bul'])assert.ok(mayPursue(goal),goal)
+  for(const goal of ['Sakın Sil düğmesine tıkla','Click Next then do not click Buy','open powershell','Ayarlar nerede?','bu pencere ne','tamam','nasıl kapatırım'])assert.ok(!mayPursue(goal),goal)
+  const button=label=>({index:1,label,role:'Button',clickable:true,writable:false,scroll:false})
+  const click=(goal,label)=>checkStep(goal,{kind:'click',index:1},button(label))
+  for(const [goal,label] of [['ödev dosyasını aç','Şimdi öde'],['copy the text','Delete'],['posta kutusunu aç','Gönder'],['fotoğrafı paylaş','Pay now'],
+    ['yıllık izin formunu aç','İzin ver'],['belgeyi bul','Kapat'],['belgeyi bul','Evet'],['belgeyi aç','Kaydetme'],['kurs sayfasını aç','Kur']])assert.equal(click(goal,label),'risky',goal+' / '+label)
+  for(const [goal,label] of [['seçili dosyayı sil','Sil'],['mesajı gönder','Gönder'],['sekmeyi kapat','Kapat'],['karanlık temayı aç','Ayarlar'],['buy the ticket','Buy now']])assert.equal(click(goal,label),'ok',goal+' / '+label)
+  assert.equal(click('x aç',''),'none')
+  const edit={index:2,label:'Search',role:'Edit',clickable:false,writable:true,scroll:false}
+  assert.equal(checkStep('Çiçek ara',{kind:'fill',index:2,text:'çiçek'},edit),'ok')
+  assert.equal(checkStep('Çiçek ara',{kind:'fill',index:2,text:'format c:'},edit),'text')
+  assert.equal(checkStep('Çiçek ara',{kind:'enter'},undefined,edit),'ok')
+  assert.equal(checkStep('mesaj yaz',{kind:'enter'},undefined,edit),'none')
+  const file=label=>({index:3,label,role:'ListItem',clickable:true,writable:false,scroll:false})
+  assert.equal(checkStep('Alt klasörünü aç',{kind:'enter'},undefined,file('setup.exe')),'none')
+  assert.equal(checkStep('Alt klasörünü aç',{kind:'enter'},undefined,file('Alt klasör')),'ok')
+  assert.equal(checkStep('x ara',{kind:'none'},undefined,edit),'none')
+}
+{
+  const folder={index:1,label:'Alt klasör',role:'ListItem',clickable:true,writable:false,scroll:false}
+  const box={index:2,label:'Search',role:'Edit',clickable:false,writable:true,scroll:false}
+  const again={kind:'click',index:1,text:''}
+  assert.equal(settle('Alt klasör klasörünü aç',again,folder,{kind:'click',item:folder}).kind,'enter')
+  assert.equal(settle('Alt klasör klasörünü aç',again,folder,{kind:'',item:undefined}).kind,'click')
+  assert.equal(settle('Alt klasörü seç',again,folder,{kind:'click',item:folder}).kind,'click')
+  assert.equal(settle('Alt klasörü aç',{kind:'done'},undefined,{kind:'click',item:folder}).kind,'enter')
+  assert.equal(settle('Alt klasörü aç',again,folder,{kind:'enter',item:folder}).kind,'done')
+  assert.equal(settle('Alt klasörü seç',{kind:'done'},undefined,{kind:'click',item:folder}).kind,'done')
+  assert.equal(settle('mavi ara',{kind:'click',index:2,text:'mavi'},box).kind,'fill')
+}
+console.log('Window step rules passed')

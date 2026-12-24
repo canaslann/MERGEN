@@ -439,7 +439,10 @@ dialog::backdrop{background:var(--veil)}
 .desk .liveCaption small{font-size:14px}
 .desk .callButtons button{width:42px;height:42px;border-radius:13px}
 .taskDue{position:fixed;right:20px;bottom:20px;z-index:25;display:flex;align-items:center;gap:10px;background:var(--lifted);border-radius:16px;padding:11px 12px 11px 16px;box-shadow:0 14px 40px var(--drop)}
-.taskDue>svg{color:var(--tq)}
+.taskDue>svg{color:var(--tq);flex:none}
+.taskDue>span{min-width:0;max-width:300px;overflow-wrap:anywhere}
+.taskDue small{display:block;color:var(--soft)}
+.taskDue.inPanel{position:static;box-shadow:none}
 .taskDue button:first-of-type{background:var(--tq);color:var(--on-tq)}
 
 @container (max-width:680px){.assistBar span{display:none}.assistBar button{padding:0;width:36px;justify-content:center}}

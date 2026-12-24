@@ -8,7 +8,7 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Windows limits a command line to 32767 characters, so the source arrives as
@@ -27,6 +27,7 @@ pub struct Worker {
     input: ChildStdin,
     output: mpsc::Receiver<String>,
     cold: bool,
+    asked: u64,
 }
 
 impl Worker {
@@ -72,6 +73,7 @@ impl Worker {
             input,
             output,
             cold: true,
+            asked: 0,
         })
     }
 
@@ -95,19 +97,28 @@ impl Worker {
         writeln!(self.input, "{}", json!({"idle":idle}))
     }
 
-    pub fn query(&mut self, request: Value) -> io::Result<Value> {
+    pub fn query(&mut self, mut request: Value) -> io::Result<Value> {
+        self.asked += 1;
+        request["id"] = json!(self.asked);
         writeln!(self.input, "{request}")?;
         let timeout = if self.cold || request.get("documents").is_some() {
             5000
         } else {
             900
         };
-        let line = self
-            .output
-            .recv_timeout(Duration::from_millis(timeout))
-            .map_err(|_| io::Error::other("Arama işlemi yanıt vermedi"))?;
+        let end = Instant::now() + Duration::from_millis(timeout);
+        // The answer to a question that ran out of time may still arrive here.
+        let response = loop {
+            let line = self
+                .output
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+                .map_err(|_| io::Error::other("Arama işlemi yanıt vermedi"))?;
+            let response: Value = serde_json::from_str(&line)?;
+            if response["id"] == json!(self.asked) {
+                break response;
+            }
+        };
         self.cold = false;
-        let response: Value = serde_json::from_str(&line)?;
         if let Some(error) = response.get("error") {
             return Err(io::Error::other(error.to_string()));
         }

@@ -14,6 +14,7 @@ pub mod lifecycle;
 pub mod model_manager;
 pub mod model_runtime;
 pub mod ollama_engine;
+pub mod tasks;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

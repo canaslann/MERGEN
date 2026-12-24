@@ -1,5 +1,5 @@
 // Exercise the WebView protocol with a real worker and a
-// disposable form. See test-voice.mjs for speech.
+// disposable form. See test-voice.mjs for speech and test-tasks.mjs for reminders.
 import {chromium} from 'playwright'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
@@ -25,6 +25,7 @@ const form=spawn('powershell.exe',['-NoProfile','-Command',formScript],{windowsH
 const worker=spawn(resolve('../target/release/examples/desktop_worker.exe'),[],{
   cwd:resolve('..'),windowsHide:true,env:{...process.env,MERGEN_CHAT_HOME:home,MERGEN_DESKTOP:home,MERGEN_GPU_BACKEND:'vulkan',OLLAMA_VULKAN:'true',CUDA_VISIBLE_DEVICES:'-1'},stdio:['pipe','pipe','inherit']
 })
+const tasks=spawn(resolve('../target/release/examples/desktop_worker.exe'),['--tasks'],{cwd:resolve('..'),windowsHide:true,env:{...process.env,MERGEN_CHAT_HOME:home},stdio:['pipe','pipe','inherit']})
 let browser
 try{
   // This test covers the confirmation dialogs. Without them the request runs directly.
@@ -44,8 +45,10 @@ try{
     if(data.error)console.log('worker:',data.error)
     void send(data).catch(()=>{})
   })
+  createInterface({input:tasks.stdout}).on('line',line=>void send({lane:'tasks',...JSON.parse(line)}).catch(()=>{}))
   await page.exposeFunction('post',async data=>{
     if(!data)return
+    if(typeof data==='string'&&data.startsWith('tasks:'))return void tasks.stdin.write(data.slice(6)+'\n')
     calls.push(data.op)
     console.log(data.op,data.kind||'',data.identity||'')
     if(typeof data==='string')return send({done:true,result:true})
@@ -108,7 +111,7 @@ try{
     await page.locator('.desk input').first().fill('Which button shows the number 42?')
     await click('Bana göster')
     await page.locator('.chosen').filter({hasText:'Success 42'}).waitFor({timeout:180000})
-    console.log('Hermes chose the expected window control')
+    console.log('The model chose the expected window control')
     await click('Görsele sor')
     await page.locator('.deskStatus').filter({hasText:'42'}).waitFor({timeout:180000})
     console.log('Visual analysis OK')
@@ -132,27 +135,6 @@ try{
   await page.locator('.winResult').nth(2).waitFor()
   assert.equal(calls.filter(op=>op==='openApp').length,3)
   console.log('Successful step reuse by name OK')
-  await page.evaluate(()=>{
-    const key='mergen.routines.v1'
-    const [row]=JSON.parse(localStorage.getItem(key))
-    row.due=Date.now()-1000;row.auto=false;row.daily=true
-    localStorage.setItem(key,JSON.stringify([row]))
-  })
-  await page.reload()
-  await page.locator('.taskDue').waitFor()
-  assert.equal(calls.filter(op=>op==='openApp').length,3)
-  await page.locator('.taskDue button').last().click()
-  await page.evaluate(()=>{
-    const key='mergen.routines.v1'
-    const [row]=JSON.parse(localStorage.getItem(key))
-    if(row.due<=Date.now())throw new Error('Daily reminder not advanced')
-    row.due=Date.now()-1000;row.auto=true;row.daily=false
-    localStorage.setItem(key,JSON.stringify([row]))
-  })
-  await page.reload()
-  await page.locator('.winResult').first().waitFor()
-  assert.equal(calls.filter(op=>op==='openApp').length,4)
-  console.log('Daily reminder and opt-in app launch OK')
   if(!process.argv.includes('--model')){
     await click('Yeni sohbet')
     for(const q of ['vanda deprem olmus bugun','bir sey olmus mu arastir']){
@@ -173,7 +155,9 @@ try{
 }finally{
   form.kill()
   worker.stdin.end()
+  tasks.stdin.end()
   await browser?.close()
   if(worker.exitCode===null)await once(worker,'exit')
+  if(tasks.exitCode===null)await once(tasks,'exit')
   rmSync(home,{recursive:true,force:true})
 }

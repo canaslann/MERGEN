@@ -69,6 +69,7 @@ const parts:Record<Topic,Part>={
     ['**Geri alma:** “Geri al” dersen son işlemi geri alırım, sildiğimi de geri getiririm.','**Undo:** say “undo” to reverse the last action, including a delete.']]},
   screen:{title:['Ekran yardımı','Screen help'],tool:'screen',lines:[
     ['Seçtiğin pencereyi okurum, içindeki düğmeyi bulup gösteririm, tıklarım, yazarım ve kaydırırım.','I read the window you pick, point out controls, click, type and scroll.'],
+    ['Panelde hedefini yazıp Uygula dersen pencereye bakarak en fazla 8 adım atarım. İsteğinde yoksa silme, gönderme ve ödeme düğmelerinden önce dururum.','Write a goal in the panel and press Run. I look at the window and take up to 8 steps. I stop before delete, send or pay buttons you did not ask for.'],
     ['“Ekranda arama alanına Ankara yaz ve enter’a bas” veya “ekranımı incele” diyebilirsin.','Try “On screen, type Ankara into Search and press Enter”.'],
     ['Görsel model kuruluysa pencerede ne göründüğünü de anlatırım.','With the vision model installed, I can also describe what a window shows.']]},
   web:{title:['Web araştırması','Web research'],tool:'web',lines:[

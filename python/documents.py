@@ -51,6 +51,64 @@ def visual(data, numbers, info):
     return reader(data, numbers, info if info is not None else {})
 
 
+def decode_text(data):
+    """UTF-8, or what Turkish Excel and Notepad write: UTF-16 and Windows-1254."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    if b"\0" in data:
+        # Without a byte order mark, UTF-16 still leaves nearly every second byte
+        # empty. Other data keeps its NUL and is rejected as invalid text.
+        sample = data[:65536]
+        even, odd = sample[::2].count(0), sample[1::2].count(0)
+        if len(data) % 2 == 0 and min(even, odd) == 0 and max(even, odd) * 4 > len(sample):
+            return printable(data.decode("utf-16-le" if odd else "utf-16-be"))
+        return data.decode("utf-8-sig")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        # A damaged UTF-8 file has more valid sequences than broken ones. Read as
+        # Windows-1254 it would silently turn into wrong letters.
+        text = data.decode("utf8", "replace")
+        broken = text.count("\ufffd")
+        if len(text) - len(text.encode("ascii", "ignore")) > 2 * broken:
+            raise
+    return printable(data.decode("cp1254"))
+
+
+def printable(text):
+    if re.search(r"[\x00-\x08\x0e-\x19\x1b-\x1f]", text):
+        raise ValueError("Metin çok uzun veya geçersiz.")
+    return text
+
+
+def docx_text(root):
+    """One line per paragraph, with the tabs and line breaks inside it."""
+    lines = []
+    stack = [(root, None)]
+    while stack:
+        node, line = stack.pop()
+        name = node.tag.rpartition("}")[2]
+        if name in ("pPr", "rPr"):
+            continue  # Settings. Tab stops here are not text.
+        children = list(node)
+        if name == "p":
+            # A paragraph in a text box gets its own line.
+            line = []
+            lines.append(line)
+        elif name == "AlternateContent":
+            # The same content for newer and older versions of Word.
+            children = [c for c in children if c.tag.endswith("}Choice")][:1] or children
+        elif line is not None:
+            if name == "t":
+                line.append(node.text or "")
+            elif name in ("tab", "ptab"):
+                line.append("\t")
+            elif name in ("br", "cr"):
+                line.append("\n")
+        stack.extend((child, line) for child in reversed(children))
+    return "\n".join(map("".join, lines))
+
+
 def pages(path, data=None, info=None):
     from io import BytesIO
     if data is None and (not path.is_file() or path.stat().st_size > LIMIT):
@@ -58,7 +116,7 @@ def pages(path, data=None, info=None):
     if data is not None and len(data) > LIMIT:
         raise ValueError("40 MiB")
     if path.suffix.lower() in (".txt", ".md", ".csv"):
-        yield (path.read_bytes() if data is None else data).decode("utf-8-sig")
+        yield decode_text(path.read_bytes() if data is None else data)
     elif path.suffix.lower() == ".pdf":
         try:
             from pypdf import PdfReader
@@ -104,8 +162,7 @@ def pages(path, data=None, info=None):
             if archive.getinfo("word/document.xml").file_size > LIMIT:
                 raise ValueError("DOCX metni çok büyük.")
             root = ElementTree.fromstring(archive.read("word/document.xml"))
-            yield "\n".join("".join(t.text or "" for t in p.iterfind(".//{*}t"))
-                            for p in root.iterfind(".//{*}p"))
+            yield docx_text(root)
     else:
         raise ValueError("Desteklenen dosyalar: TXT, MD, CSV, DOCX, PDF, PNG, JPEG, WebP, BMP.")
 

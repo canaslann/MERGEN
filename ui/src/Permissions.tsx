@@ -34,8 +34,8 @@ export function Permissions({tr}:{tr:boolean}){
     }catch{warn(true)}
   }
   const labels:Record<string,string>=tr?{ok:'Tamamlandı',failed:'Başarısız',stopped:'Kesildi',scope:'Klasör dışında',allow:'Açık',ask:'Her seferinde sor',block:'Kapalı',cancel:'Reddedildi',once:'Bir kez izin verildi'}:{ok:'Completed',failed:'Failed',stopped:'Interrupted',scope:'Outside folder',allow:'On',ask:'Ask every time',block:'Off',cancel:'Denied',once:'Allowed once'}
-  const hints:Record<string,string>=tr?{apps:'Aç, kapat, öne getir',files:'Oluştur, taşı, düzenle, geri dönüşüme gönder',screen:'Pencereleri oku, tıkla, yaz',web:'Ara ve bağlantı aç',microphone:'Dikte ve sesli sohbet',clipboard:'Kopyala ve yapıştır',terminal:'Bilgisayar ve kullanıcı adı',hermes:'Çok adımlı görevleri planla'}:
-    {apps:'Open, close, focus',files:'Create, move, edit, recycle',screen:'Read windows, click, type',web:'Search and open links',microphone:'Dictation and voice chat',clipboard:'Copy and paste',terminal:'Computer and user name',hermes:'Plan multi-step tasks'}
+  const hints:Record<string,string>=tr?{apps:'Aç, kapat, öne getir',files:'Oluştur, taşı, düzenle, geri dönüşüme gönder',screen:'Pencereleri oku, tıkla, yaz',web:'Ara ve bağlantı aç',microphone:'Dikte ve sesli sohbet',clipboard:'Kopyala ve yapıştır',terminal:'Bilgisayar ve kullanıcı adı',hermes:'Pencerede sıradaki öğeyi seç'}:
+    {apps:'Open, close, focus',files:'Create, move, edit, recycle',screen:'Read windows, click, type',web:'Search and open links',microphone:'Dictation and voice chat',clipboard:'Copy and paste',terminal:'Computer and user name',hermes:'Choose the next control in a window'}
   const direct=data?.confirm!=='critical'
   return <div className="permissions">
     {error&&<p role="alert">{t('İzinlere erişilemedi. MERGEN’i yeniden başlatıp tekrar dene.','Cannot read permissions. Restart MERGEN and try again.')}</p>}

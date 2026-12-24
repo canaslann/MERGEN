@@ -60,6 +60,48 @@ class Documents(unittest.TestCase):
         self.assertIn("docx", hit["source"])
         self.assertNotIn("hits", self.ask("ara", "DOKUZ12346"))
 
+    def test_docx_keeps_tabs_and_breaks(self):
+        from documents import chunks, pages
+        word = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        mc = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+        body = ('<{0}p><{0}pPr><{0}tabs><{0}tab/></{0}tabs></{0}pPr>'
+                '<{0}r><{0}t>Fiyat</{0}t><{0}tab/><{0}t>100 TL</{0}t><{0}br/><{0}t>KDV</{0}t>'
+                '<{0}cr/><{0}t>dahil</{0}t></{0}r></{0}p><{0}p><{0}r><{0}t>Son</{0}t></{0}r></{0}p>')
+        box = ("<w:p><w:r><w:t>Dış</w:t><mc:AlternateContent>"
+               "<mc:Choice><w:p><w:r><w:t>Kutu</w:t></w:r></w:p></mc:Choice>"
+               "<mc:Fallback><w:p><w:r><w:t>Kutu</w:t></w:r></w:p></mc:Fallback>"
+               "</mc:AlternateContent></w:r></w:p>")
+        for xml, expected in [
+            (f"<w:document {word}>{body.format('w:')}</w:document>", "Fiyat\t100 TL\nKDV\ndahil\nSon"),
+            (f"<document>{body.format('')}</document>", "Fiyat\t100 TL\nKDV\ndahil\nSon"),
+            (f"<w:document {word} {mc}>{box}</w:document>", "Dış\nKutu"),
+        ]:
+            path = self.file.with_suffix(".docx")
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("word/document.xml", xml)
+            self.assertEqual(list(pages(path)), [expected])
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("word/document.xml", f"<w:document {word}>{body.format('w:')}</w:document>")
+        self.assertIn("Fiyat 100 TL\nKDV", list(chunks(path))[0][1])
+
+    def test_text_encodings(self):
+        from documents import chunks
+        text = "Ürün;Fiyat\r\nIğdır şalgamı;İki yüz ₺".replace("₺", "TL")
+        for encoding in ("utf8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "cp1254"):
+            with self.subTest(encoding):
+                (_, body), = chunks(Path("liste.csv"), text.encode(encoding))
+                self.assertIn("Iğdır şalgamı;İki yüz TL", body)
+        utf16 = b"\xfe\xff" + text.encode("utf-16-be")
+        self.assertIn("Iğdır", list(chunks(Path("liste.csv"), utf16))[0][1])
+
+    def test_binary_text_is_rejected(self):
+        from documents import chunks
+        damaged = ("çğışöü " * 20).encode() + b"\xfe"
+        for data in (bytes(range(256)), b"MZ\x90\0\x03\0\0\0", b"abc\0def", b"\x89PNG\r\n\x1a\n\x07",
+                     b"\xe7\x81 metin", b"\x01\0\x02\0\x03\0\x04\0", damaged):
+            with self.subTest(data[:12]), self.assertRaises(ValueError):
+                list(chunks(Path("veri.txt"), data))
+
     def test_no_match_and_limit(self):
         self.file.write_text("bursa " * 1000, encoding="utf8")
         self.ask("ekle", self.file)

@@ -12,7 +12,7 @@ using System.Windows.Forms;
 sealed class MainWindow : Form
 {
     const string Page = "https://mergen.local/index.html";
-    readonly WebView2 view = new WebView2();
+    WebView2 view = new WebView2();
     readonly Timer idle = new Timer { Interval = 900000 };
     readonly Timer speechIdle = new Timer { Interval = 300000 };
     readonly System.Threading.SemaphoreSlim writing = new System.Threading.SemaphoreSlim(1, 1);
@@ -23,7 +23,9 @@ sealed class MainWindow : Form
     StringBuilder incoming;
     bool busy;
     readonly NotifyIcon tray = new NotifyIcon();
-    bool shortcut;
+    bool shortcut, trayWanted;
+    Process tasks;
+    readonly System.Threading.SemaphoreSlim taskWriting = new System.Threading.SemaphoreSlim(1, 1);
     bool compact, wasMaximized;
     Rectangle fullBounds;
 
@@ -77,7 +79,7 @@ sealed class MainWindow : Form
     {
         if (shortcut) UnregisterHotKey(Handle, 1);
         shortcut = enable && RegisterHotKey(Handle, 1, 0x4003, (uint)Keys.M);
-        tray.Visible = enable;
+        tray.Visible = trayWanted = enable;
         return !enable || shortcut;
     }
 
@@ -91,6 +93,8 @@ sealed class MainWindow : Form
 
     protected override void WndProc(ref Message message)
     {
+        // MERGEN was started again while this window was open.
+        if (message.Msg == Program.ShowMessage && !Program.Testing) RestoreWindow();
         if (message.Msg == 0x0312 && message.WParam.ToInt32() == 1)
         {
             RestoreWindow();
@@ -150,30 +154,76 @@ sealed class MainWindow : Form
         tray.Text = "MERGEN";
         tray.MouseClick += delegate { RestoreWindow(); };
         Resize += delegate {
-            if (tray.Visible && WindowState == FormWindowState.Minimized) Hide();
+            if (trayWanted && WindowState == FormWindowState.Minimized) Hide();
         };
+        // The icon may only be there for a reminder, see Remind.
+        tray.BalloonTipClicked += delegate { RestoreWindow(); };
+        Activated += delegate { tray.Visible = trayWanted; };
         BackColor = Color.Black;
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(420, 540);
         var screen = Screen.PrimaryScreen.WorkingArea;
         Size = new Size(Math.Min(screen.Width, 1320), Math.Min(screen.Height, 860));
+        PlaceView();
+        idle.Tick += delegate { StopWorker(); };
+        speechIdle.Tick += delegate { StopSpeech(); };
+        FormClosing += delegate { UnregisterHotKey(Handle,2); QuickAccess(false); tray.Dispose(); StopWorker(); StopSpeech(); StopTasks(); idle.Dispose(); speechIdle.Dispose(); };
+        if (Program.Testing) { Opacity = 0; ShowInTaskbar = false; }
+    }
+
+    void PlaceView()
+    {
         view.Dock = DockStyle.Fill;
         view.DefaultBackgroundColor = BackColor;
         view.AllowExternalDrop = true;
         Controls.Add(view);
-        idle.Tick += delegate { StopWorker(); };
-        speechIdle.Tick += delegate { StopSpeech(); };
-        FormClosing += delegate { UnregisterHotKey(Handle,2); QuickAccess(false); tray.Dispose(); StopWorker(); StopSpeech(); idle.Dispose(); speechIdle.Dispose(); };
-        if (Program.Testing) { Opacity = 0; ShowInTaskbar = false; }
     }
 
-    protected override async void OnShown(EventArgs e)
+    // The page runs in processes of its own. When one ends, bring the page back
+    // instead of leaving an empty window. Saved chats and reminders are not in it.
+    readonly System.Collections.Generic.Queue<DateTime> crashes = new System.Collections.Generic.Queue<DateTime>();
+    void Recover(CoreWebView2ProcessFailedKind kind)
+    {
+        bool browser = kind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
+        // Windows restarts the other processes by itself.
+        if (IsDisposed || closing || !browser && kind != CoreWebView2ProcessFailedKind.RenderProcessExited) return;
+        StopWorker();
+        StopSpeech();
+        while (crashes.Count > 0 && DateTime.UtcNow - crashes.Peek() > TimeSpan.FromMinutes(5)) crashes.Dequeue();
+        crashes.Enqueue(DateTime.UtcNow);
+        if (crashes.Count > 3)
+        {
+            Program.Error(new Exception("WebView2 tekrar tekrar kapandı. / WebView2 keeps closing."));
+            Close();
+            return;
+        }
+        if (!browser)
+        {
+            try { view.CoreWebView2.Reload(); return; }
+            catch (Exception) { }
+        }
+        var old = view;
+        Controls.Remove(old);
+        try { old.Dispose(); } catch (Exception) { }
+        view = new WebView2();
+        PlaceView();
+        StartView();
+    }
+
+    protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
         RegisterHotKey(Handle,2,0x4006,(uint)Keys.X);
+        StartView();
+    }
+
+    bool loaderSet;
+    async void StartView()
+    {
         try
         {
-            CoreWebView2Environment.SetLoaderDllFolderPath(Program.Bundle);
+            // Allowed only once, before anything else in WebView2.
+            if (!loaderSet) { CoreWebView2Environment.SetLoaderDllFolderPath(Program.Bundle); loaderSet = true; }
             string profile = Program.Testing
                 ? Path.Combine(Program.Root, "target", "webview-test")
                 : Path.Combine(Program.Home, "profile");
@@ -193,7 +243,15 @@ sealed class MainWindow : Form
                 if (!args.Cancel) { StopWorker(); StopSpeech(); }
             };
             core.WebMessageReceived += Receive;
-            if (Program.Testing) core.NavigationCompleted += SmokeTest;
+            // Not inside the event itself, WebView2 is still cleaning up there.
+            core.ProcessFailed += (s, args) => {
+                var kind = args.ProcessFailedKind;
+                if (!IsDisposed && IsHandleCreated) BeginInvoke(new Action(() => Recover(kind)));
+            };
+            core.NavigationCompleted += delegate { if (!watching) WatchTasks(); };
+            if (Program.Testing && Array.IndexOf(Environment.GetCommandLineArgs(), "--recovery") > 0)
+                core.NavigationCompleted += RecoveryTest;
+            else if (Program.Testing) core.NavigationCompleted += SmokeTest;
             core.Navigate(Page);
         }
         catch (Exception error)
@@ -253,9 +311,9 @@ sealed class MainWindow : Form
         }
     }
 
-    static Process StartWorker(bool forSpeech = false)
+    static Process StartWorker(bool forSpeech = false, string arguments = "")
     {
-        var info = new ProcessStartInfo(Path.Combine(Program.Bundle, "desktop_worker.exe")) {
+        var info = new ProcessStartInfo(Path.Combine(Program.Bundle, "desktop_worker.exe"), arguments) {
             WorkingDirectory = Program.Root, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8
         };
@@ -279,16 +337,18 @@ sealed class MainWindow : Form
     async void CancelRequest(bool keep)
     {
         var current = worker;
-        if (!busy || current == null) { if (!keep) StopWorker(); return; }
+        // The answer was complete already. The model stays ready.
+        if (!busy || current == null) { if (!keep) incoming = null; return; }
         if (!keep) dropped = true;
         long request = serial;
         try
         {
-            byte[] line = Encoding.UTF8.GetBytes(keep ? "{\"op\":\"cut\"}\n" : "{\"op\":\"cancel\"}\n");
+            byte[] line = Encoding.UTF8.GetBytes("{\"op\":\"" + (keep ? "cut" : "cancel") + "\"" +
+                (number == "" ? "" : ",\"rid\":" + number) + "}\n");
             await writing.WaitAsync();
             try
             {
-                if (worker != current) return;
+                if (worker != current || serial != request || !busy) return;
                 await current.StandardInput.BaseStream.WriteAsync(line, 0, line.Length);
                 await current.StandardInput.BaseStream.FlushAsync();
             }
@@ -340,6 +400,99 @@ sealed class MainWindow : Form
         catch (InvalidOperationException) { }
     }
 
+    // Reminders have a third, small worker without a model. It stays for as long
+    // as the window, so neither Stop nor an idle chat can silence a reminder.
+    bool watching, closing;
+    async void WatchTasks()
+    {
+        watching = true;
+        for (int failures = 0; failures < 5 && !closing; )
+        {
+            var clock = Stopwatch.StartNew();
+            Process current = null;
+            try
+            {
+                current = StartWorker(true, "--tasks");
+                tasks = current;
+                while (true)
+                {
+                    string line = await current.StandardOutput.ReadLineAsync();
+                    if (line == null || closing) break;
+                    PostTasks(line);
+                    if (line.StartsWith("{\"event\":\"due\"")) Remind(line);
+                }
+            }
+            catch (Exception) { }
+            if (closing) return;
+            tasks = null;
+            if (current != null)
+            {
+                try { if (!current.HasExited) current.Kill(); }
+                catch (InvalidOperationException) { }
+                current.Dispose();
+            }
+            LostTasks();
+            failures = clock.Elapsed.TotalMinutes > 10 ? 1 : failures + 1;
+            await Task.Delay(1000 * failures);
+        }
+        watching = false;
+    }
+
+    // A page that is gone or reloading must not stop the clock.
+    void PostTasks(string line)
+    {
+        try { if (!closing && view.CoreWebView2 != null) view.CoreWebView2.PostWebMessageAsJson("{\"lane\":\"tasks\"," + line.Substring(1)); }
+        catch (Exception) { }
+    }
+
+    // Requests that were waiting for the reminder worker fail right away.
+    void LostTasks() { PostTasks("{\"error\":\"tasks\"}"); }
+
+    async void SendTasks(string request)
+    {
+        if (tasks == null && !watching) WatchTasks();
+        var current = tasks;
+        try
+        {
+            if (current == null) throw new InvalidOperationException();
+            byte[] bytes = Encoding.UTF8.GetBytes(request + "\n");
+            await taskWriting.WaitAsync();
+            try
+            {
+                await current.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length);
+                await current.StandardInput.BaseStream.FlushAsync();
+            }
+            finally { taskWriting.Release(); }
+        }
+        catch (Exception) { LostTasks(); }
+    }
+
+    void StopTasks()
+    {
+        closing = true;
+        var process = tasks;
+        tasks = null;
+        if (process == null) return;
+        try { if (!process.HasExited) process.Kill(); }
+        catch (InvalidOperationException) { }
+    }
+
+    public sealed class DueEvent { public string[] fresh { get; set; } }
+
+    // The page shows reminders itself. Windows helps when nobody is looking at it.
+    void Remind(string line)
+    {
+        if (Program.Testing || Visible && WindowState != FormWindowState.Minimized && ActiveForm != null) return;
+        var fresh = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<DueEvent>(line).fresh;
+        if (fresh == null || fresh.Length == 0) return;
+        string text = String.Join("\n", fresh);
+        if (text.Length > 240) text = text.Substring(0, 239) + "…";
+        // Windows drops the notification together with its icon, so the icon
+        // stays until the window is used again.
+        tray.Visible = true;
+        tray.ShowBalloonTip(20000, "MERGEN", text, ToolTipIcon.Info);
+    }
+
     void StopWorker()
     {
         incoming = null;
@@ -354,6 +507,21 @@ sealed class MainWindow : Form
         finally { process.Dispose(); }
     }
 
+    // The number of the request being answered. The page puts it first, the
+    // worker repeats it at the end of every line.
+    string number = "";
+    static string NumberOf(string request)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(
+            request.Length > 40 ? request.Substring(0, 40) : request, "^\\{\"rid\":([0-9]{1,15}),");
+        return match.Success ? match.Groups[1].Value : "";
+    }
+    static string Numbered(string line, string rid)
+    {
+        string end = ",\"rid\":" + rid + "}";
+        return rid == "" || line.EndsWith(end, StringComparison.Ordinal) ? line : line.Substring(0, line.Length - 1) + end;
+    }
+
     async void Receive(object sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         if (args.Source != Page || IsDisposed) return;
@@ -361,12 +529,14 @@ sealed class MainWindow : Form
         if (request == "null") { CancelRequest(false); return; }
         if (request == "\"cut\"") { CancelRequest(true); return; }
         if (request.StartsWith("\"speech:")) { ReceiveSpeech(args.TryGetWebMessageAsString().Substring(7)); return; }
+        if (request.StartsWith("\"tasks:")) { SendTasks(args.TryGetWebMessageAsString().Substring(6)); return; }
         // Changed permissions must reach a microphone that is already open.
-        if (request.StartsWith("{\"op\":\"setPermission\"")) StopSpeech();
+        string rid = NumberOf(request);
+        if (request.Substring(rid == "" ? 1 : rid.Length + 8).StartsWith("\"op\":\"setPermission\"")) StopSpeech();
         var core = view.CoreWebView2;
         // The previous answer was cancelled and is about to end.
         while (busy && dropped) { await Task.Delay(20); if (IsDisposed) return; }
-        if (busy) { core.PostWebMessageAsJson("{\"error\":\"busy\"}"); return; }
+        if (busy) { core.PostWebMessageAsJson(Numbered("{\"error\":\"busy\"}", rid)); return; }
         if (request.StartsWith("\"theme:#"))
         {
             ApplyTheme(args.TryGetWebMessageAsString().Substring(6));
@@ -431,11 +601,13 @@ sealed class MainWindow : Form
             if (!last) { core.PostWebMessageAsJson("{\"more\":true}"); return; }
             request = incoming.ToString();
             incoming = null;
+            rid = NumberOf(request);
         }
-        else if (request.Length > 64 * 1024 * 1024) { core.PostWebMessageAsJson("{\"error\":\"length\"}"); return; }
+        else if (request.Length > 64 * 1024 * 1024) { core.PostWebMessageAsJson(Numbered("{\"error\":\"length\"}", rid)); return; }
         idle.Stop();
         busy = true;
         dropped = false;
+        number = rid;
         serial++;
         Process current = worker;
         try
@@ -455,6 +627,7 @@ sealed class MainWindow : Form
                 string line = await current.StandardOutput.ReadLineAsync();
                 if (worker != current) return;
                 if (line == null) throw new EndOfStreamException();
+                if (rid != "" && !line.EndsWith(",\"rid\":" + rid + "}", StringComparison.Ordinal)) continue;
                 if (dropped)
                 {
                     if (!line.StartsWith("{\"done\":") && !line.StartsWith("{\"error\":")) continue;
@@ -513,7 +686,7 @@ sealed class MainWindow : Form
                     idle.Start();
                     return;
                 }
-                core.PostWebMessageAsJson(line);
+                core.PostWebMessageAsJson(Numbered(line, rid));
                 if (line.StartsWith("{\"done\":") || line.StartsWith("{\"error\":"))
                 {
                     busy = false;
@@ -527,7 +700,7 @@ sealed class MainWindow : Form
             if (worker != current || IsDisposed) return;
             bool silent = dropped;
             StopWorker();
-            if (!silent) core.PostWebMessageAsJson("{\"error\":\"engine\"}");
+            if (!silent) core.PostWebMessageAsJson(Numbered("{\"error\":\"engine\"}", rid));
         }
     }
 
@@ -538,6 +711,31 @@ sealed class MainWindow : Form
         await Task.Delay(200);
         await core.ExecuteScriptAsync("document.querySelector('.switch [lang=" + language + "]').click()");
         await core.ExecuteScriptAsync("document.querySelector('.settings>.primary').click()");
+    }
+
+    // End the page's process, then the browser's. The page must come back each time.
+    int loads;
+    async void RecoveryTest(object sender, CoreWebView2NavigationCompletedEventArgs args)
+    {
+        try
+        {
+            if (!args.IsSuccess) throw new Exception(args.WebErrorStatus.ToString());
+            var core = view.CoreWebView2;
+            string heading = null;
+            for (int i = 0; i < 50 && heading == null; i++)
+            {
+                await Task.Delay(100);
+                string found = await core.ExecuteScriptAsync("document.querySelector('h1')?.innerText||null");
+                if (found != "null") heading = found;
+            }
+            if (heading == null) throw new Exception("Empty page after load " + (loads + 1));
+            loads++;
+            if (loads == 1) { var ignored = core.CallDevToolsProtocolMethodAsync("Page.crash", "{}"); return; }
+            if (loads == 2) { Process.GetProcessById((int)core.BrowserProcessId).Kill(); return; }
+            File.WriteAllText(Path.Combine(Program.Root, "target", "desktop-test.txt"), "Recovered twice " + heading);
+        }
+        catch (Exception error) { Program.Error(error); }
+        Close();
     }
 
     // Exercise the packaged UI and engine in a separate WebView2 profile.

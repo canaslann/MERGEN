@@ -223,10 +223,11 @@ Run node --experimental-strip-types test-intent.mjs, node test-actions.mjs and n
 
 ### Desktop assistant checks
 
-Build the Rust desktop worker and UI, then run `python ui/windows/build.py` from the root to compile and bundle the helper. The helper must be beside the worker. The app expects the project's local models and Hermes installation. Run each model test separately.
+Build the Rust desktop worker and UI, then run `python ui/windows/build.py` from the root to compile and bundle the helper. The helper must be beside the worker. The app expects the project's local models. Run each model test separately.
 
 - `python python/check_assistant.py` checks a disposable WinForms target, expired screen content, confirmation, rejection and pause.
-- In `ui`, `node test-assistant.mjs` drives the desktop protocol with Chrome, a temporary profile, a simulated app launcher and a real Windows helper. Add `--model` to exercise Hermes control choice, visual inference and chat. The app launcher stays simulated.
-- `node test-desktop.mjs --hermes` checks the rest of the desktop UI and local task planning. Run `MERGEN.exe --smoke-test` from the root for the packaged WebView2 check.
+- In `ui`, `node test-assistant.mjs` drives the desktop protocol with Chrome, a temporary profile, a simulated app launcher and a real Windows helper. Add `--model` to exercise control choice, visual inference and chat. The app launcher stays simulated.
+- `node test-screen.mjs` gives the installed model a goal in a real File Explorer window on a temporary folder. `node test-tasks.mjs` checks reminders without a model. `python python/check_screen.py` measures control and step choice.
+- `node test-desktop.mjs` checks the rest of the desktop UI. Run `MERGEN.exe --smoke-test` from the root for the packaged WebView2 check. Add `--recovery` to crash the page and the browser process on purpose.
 
 Window operations rely on Windows UI Automation and PrintWindow. Protected or minimized windows, elevated processes, and applications with custom rendering can provide incomplete controls or images. A successful invoke does not establish the semantic outcome of a click. The assistant refreshes the window and flags uncertain outcomes for review.

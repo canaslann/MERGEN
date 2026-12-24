@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::{
     io::{self, Write},
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::Instant,
 };
 
@@ -20,8 +20,6 @@ mod assistant;
 #[allow(dead_code)]
 #[path = "../src/documents.rs"]
 mod documents;
-#[path = "desktop/hermes.rs"]
-mod hermes;
 #[path = "desktop/media.rs"]
 mod media;
 #[path = "../src/recall.rs"]
@@ -29,6 +27,8 @@ mod recall;
 #[allow(dead_code)]
 #[path = "../src/saved_chats.rs"]
 mod saved_chats;
+#[path = "desktop/screen.rs"]
+mod screen;
 #[allow(dead_code)]
 #[path = "../src/session_input.rs"]
 mod session_input;
@@ -38,9 +38,32 @@ mod web;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Runtime = ModelRuntime<OllamaEngine>;
 
+/// The request being answered. Every line of its answer ends with this number,
+/// so a late line can never be taken for the answer to the next request.
+static ANSWERING: AtomicU64 = AtomicU64::new(0);
+/// The newest request that arrived. A late cancel must not stop another one.
+static NEWEST: AtomicU64 = AtomicU64::new(0);
+
+/// The interface always writes the number first. Zero means there is none.
+fn request_number(line: &str) -> u64 {
+    line.strip_prefix("{\"rid\":")
+        .and_then(|rest| rest.split([',', '}']).next())
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+fn numbered(value: &Value, number: u64) -> String {
+    let line = value.to_string();
+    match line.strip_suffix('}') {
+        Some(body) if number > 0 && value.is_object() => format!("{body},\"rid\":{number}}}"),
+        _ => line,
+    }
+}
+
 fn emit(value: Value) -> io::Result<()> {
+    let line = numbered(&value, ANSWERING.load(Ordering::Relaxed));
     let mut out = io::stdout().lock();
-    writeln!(out, "{value}")?;
+    writeln!(out, "{line}")?;
     out.flush()
 }
 
@@ -60,17 +83,23 @@ fn read_requests() {
     std::thread::spawn(move || {
         for line in io::stdin().lines().map_while(std::result::Result::ok) {
             // Only these short messages are looked at here.
-            let stop = (line.len() < 40)
+            let stop = (line.len() < 60)
                 .then(|| serde_json::from_str::<Value>(&line).ok())
                 .flatten()
-                .and_then(|v| v["op"].as_str().map(str::to_owned))
-                .filter(|op| op == "cancel" || op == "cut");
-            if let Some(op) = stop {
-                KEEP.store(op == "cut", Ordering::Relaxed);
+                .filter(|v| v["op"] == "cancel" || v["op"] == "cut");
+            if let Some(stop) = stop {
+                if stop["rid"]
+                    .as_u64()
+                    .is_some_and(|n| n != NEWEST.load(Ordering::Relaxed))
+                {
+                    continue;
+                }
+                KEEP.store(stop["op"] == "cut", Ordering::Relaxed);
                 CANCELED.store(true, Ordering::Relaxed);
                 continue;
             }
             // The shell sends the next request only after the last one ended.
+            NEWEST.store(request_number(&line), Ordering::Relaxed);
             CANCELED.store(false, Ordering::Relaxed);
             if sender.send(line).is_err() {
                 break;
@@ -740,7 +769,8 @@ impl App {
             "files" | "addFile" | "dropFile" | "searchFile" | "askFile" => {
                 return self.docs(op, req["arg"].as_str().unwrap_or_default())
             }
-            "screenPlan" => return hermes::plan(self, req),
+            "screenPlan" => return screen::plan(self, req),
+            "screenStep" => return screen::step(self, req),
             "screenList" | "screenRead" | "screenAct" | "screenVision" => {
                 return assistant::run(self, req, op)
             }
@@ -833,13 +863,29 @@ impl App {
 
 include!("desktop/gate.rs");
 
+/// Watch the clock for reminders. No model, permissions or chat history.
+fn watch_tasks(home: &Path) -> Result<()> {
+    let (sender, requests) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in io::stdin().lines().map_while(std::result::Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    mergen_core::tasks::serve(&home.join("tasks.sqlite3"), requests, emit)
+}
+
 fn main() -> Result<()> {
-    #[cfg(windows)]
-    mergen_core::ollama_engine::contain_worker()?;
     let home = std::env::var_os("MERGEN_CHAT_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| "data/sohbetler".into());
     std::fs::create_dir_all(&home)?;
+    if std::env::args().nth(1).as_deref() == Some("--tasks") {
+        return watch_tasks(&home);
+    }
+    #[cfg(windows)]
+    mergen_core::ollama_engine::contain_worker()?;
     let policy = Permissions::open(&home.join("permissions.sqlite"))?;
     let mut gate = Gate::default();
     let mut app = App {
@@ -874,6 +920,7 @@ fn main() -> Result<()> {
     read_requests();
     let mut line = String::new();
     while app.read(&mut line)? {
+        ANSWERING.store(request_number(&line), Ordering::Relaxed);
         let request: Value = serde_json::from_str(&line)?;
         let operation = request["op"].as_str().unwrap_or_default().to_owned();
         let op = operation.as_str();
@@ -883,8 +930,7 @@ fn main() -> Result<()> {
                 let reason = err.to_string();
                 let code = match reason.as_str() {
                     _ if canceled() => "canceled",
-                    "focus" | "blocked" | "unsupported" | "timeout" | "hermesMissing"
-                    | "hermesFailed" => reason.as_str(),
+                    "focus" | "blocked" | "unsupported" | "timeout" => reason.as_str(),
                     "notFound" | "tooLarge" | "inUse" | "protected" | "changed" | "folder"
                     | "permission" | "length" | "duplicate" | "history" | "invalidFile"
                     | "emptyFile" | "ocrUnavailable" | "voiceMissing" | "noSpeech"
@@ -904,6 +950,14 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+    #[test]
+    fn answers_carry_the_number_of_their_request() {
+        assert_eq!(request_number("{\"rid\":17,\"op\":\"chat\"}"), 17);
+        assert_eq!(request_number("{\"op\":\"chat\",\"rid\":17}"), 0);
+        let line = numbered(&json!({"done":true,"result":{"a":1}}), 17);
+        assert_eq!(line, "{\"done\":true,\"result\":{\"a\":1},\"rid\":17}");
+        assert_eq!(numbered(&json!({"text":"x"}), 0), "{\"text\":\"x\"}");
+    }
     #[test]
     fn bilingual_auto_ignores_legacy_overrides() {
         assert_eq!(route(&json!({"prompt":"Hello"})), "qwen-fast");

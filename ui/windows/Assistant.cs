@@ -117,7 +117,8 @@ static class Assistant {
                 }
                 var b=c.BoundingRectangle;
                 if(b.IsEmpty||b.Width<2||b.Height<2||b.Left<r.L-1||b.Top<r.T-1||b.Right>r.R+1||b.Bottom>r.B+1)continue;
-                string role=c.ControlType.ProgrammaticName.Replace("ControlType.","");
+                // Some File Explorer elements report no control type at all.
+                string role=c.ControlType==null?"Custom":c.ControlType.ProgrammaticName.Replace("ControlType.","");
                 string name=(c.Name??"").Trim();
                 if(name.Length>120)name=name.Substring(0,120);
                 bool click=c.IsEnabled&&new[]{"Button","Hyperlink","CheckBox","MenuItem","ListItem","RadioButton","TabItem","TreeItem","SplitButton"}.Contains(role);
@@ -129,7 +130,7 @@ static class Assistant {
                     identity=String.Join(".",node.GetRuntimeId())+"|"+role+"|"+name,
                     x=(b.Left-r.L)/width,y=(b.Top-r.T)/height,width=b.Width/width,height=b.Height/height,
                     clickable=click,writable=edit,scroll=scroll,focused=c.HasKeyboardFocus});
-            }catch(ElementNotAvailableException){}catch(InvalidOperationException){}
+            }catch(ElementNotAvailableException){}catch(InvalidOperationException){}catch(COMException){}
         }
         return result;
     }
@@ -219,6 +220,12 @@ static class Assistant {
             return new{ok=true,verified=before!=sp.Current.VerticalScrollPercent};
         }
         if(q.kind=="click"&&item.clickable){
+            // "Invoke" on a file means open, which could start a program. A click
+            // selects it here, as in the window itself. Enter opens it.
+            if((item.role=="ListItem"||item.role=="TreeItem")&&(node.Current.ClassName=="UIItem"||q.target.app.Equals("explorer",StringComparison.OrdinalIgnoreCase))
+                &&node.TryGetCurrentPattern(SelectionItemPattern.Pattern,out o)){
+                var file=(SelectionItemPattern)o;file.Select();return new{ok=true,verified=file.Current.IsSelected};
+            }
             // UIA's legacy Win32 button proxy tries to steal keyboard focus
             // before invoking. Target the verified native button directly.
             var handle=new IntPtr(node.Current.NativeWindowHandle);

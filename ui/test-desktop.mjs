@@ -50,6 +50,8 @@ try{
       incoming=''
     }
     // Speech has its own pipe. See test-voice.mjs for its behavior.
+    // Reminders have their own pipe too. See test-tasks.mjs.
+    if(typeof data==='string'&&data.startsWith('tasks:'))return send({lane:'tasks',done:true,result:{tasks:[],due:[]},rid:JSON.parse(data.slice(6)).rid})
     if(typeof data==='string'&&data.startsWith('speech:')){
       const {op,end,approve}=JSON.parse(data.slice(7))
       if(op==='microphone'&&micMode==='ask')return send({lane:'speech',done:true,result:{challenge:{tool:'microphone',action:'microphone'}}})
@@ -183,18 +185,6 @@ try{
     const input=page.locator('textarea').first()
     await input.fill(message)
     await input.press('Enter')
-  }
-  if(process.argv.includes('--hermes')){
-    await say('Bilgisayar adımı ve kullanıcı adımı birlikte göster')
-    const review=page.locator('dialog[open]').filter({hasText:'Hermes görev planı'})
-    await review.waitFor({timeout:145000})
-    assert.match(await review.innerText(),/hostname[\s\S]*whoami/)
-    await review.getByText('İptal').click()
-    await page.locator('.winResult').filter({hasText:'Plan iptal edildi'}).waitFor()
-    assert.equal(appCalls.length,0)
-    console.log('Hermes automatic routing and cancel OK')
-    await page.reload()
-    await check('Yeni sohbet')
   }
   const sentence="Masaüstünde Projeler adında bir klasör oluştur ve Not Defteri'ni aç"
   await say(sentence)

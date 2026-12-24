@@ -57,7 +57,8 @@ impl Gate {
         let prompt = req["prompt"].as_str().unwrap_or_default();
         let private = req["private"] == true || mergen_core::off_the_record(prompt);
         let tool = match op {
-            "screenPlan" => {
+            // The permission kept its first name, so a block the user set stays.
+            "screenPlan" | "screenStep" => {
                 if policy.snapshot()?["screen"] == "block" {
                     return Err("permission".into());
                 }
@@ -195,7 +196,7 @@ impl Gate {
                 .join(" · "));
             let detail = match op {
                 "screenRead" | "screenAct" => &screen_detail,
-                "screenPlan" | "screenVision" => &req["prompt"],
+                "screenPlan" | "screenStep" | "screenVision" => &req["prompt"],
                 op if windows::ACTIONS.contains(&op) => &description,
                 "openApp" | "closeApp" => &req["app"],
                 "terminalInfo" => &req["command"],

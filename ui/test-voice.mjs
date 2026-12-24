@@ -56,6 +56,8 @@ try{
   await page.exposeFunction('post',async data=>{
     if(data===null){dropped=true;return}
     if(data==='cut'){cut=true;log.push(['cut',Date.now()]);return}
+    // Reminders have their own pipe too. See test-tasks.mjs.
+    if(typeof data==='string'&&data.startsWith('tasks:'))return send({lane:'tasks',done:true,result:{tasks:[],due:[]},rid:JSON.parse(data.slice(6)).rid})
     if(typeof data==='string'&&data.startsWith('speech:')){
       const request=JSON.parse(data.slice(7)),reply=result=>send({lane:'speech',done:true,result})
       if(request.op!=='hear')log.push([request.op,Date.now(),request.text])

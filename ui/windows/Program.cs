@@ -4,6 +4,8 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 
 static class Program
@@ -65,10 +67,36 @@ static class Program
             "MERGEN", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int RegisterWindowMessage(string name);
+    [DllImport("user32.dll")]
+    static extern bool PostMessage(IntPtr window, int message, IntPtr first, IntPtr second);
+    [DllImport("user32.dll")]
+    static extern bool AllowSetForegroundWindow(int process);
+
+    // Two windows on one profile would share its database and reminders.
+    static readonly string Profile = "MERGEN-" + BitConverter.ToString(System.Security.Cryptography.SHA256.Create()
+        .ComputeHash(Encoding.UTF8.GetBytes(Home.ToLowerInvariant())), 0, 8);
+    internal static readonly int ShowMessage = RegisterWindowMessage(Profile);
+    static Mutex single;
+
+    static bool OnlyCopy()
+    {
+        bool first;
+        single = new Mutex(true, "Local\\" + Profile, out first);
+        if (first) return true;
+        AllowSetForegroundWindow(-1);
+        PostMessage(new IntPtr(0xffff), ShowMessage, IntPtr.Zero, IntPtr.Zero);
+        // The other copy may just be closing. Then this one takes over.
+        try { return single.WaitOne(1500); }
+        catch (AbandonedMutexException) { return true; }
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
         Testing = args.Contains("--smoke-test");
+        if (!OnlyCopy()) return;
         SetProcessDPIAware();
         Application.EnableVisualStyles();
         try

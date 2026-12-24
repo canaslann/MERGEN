@@ -46,7 +46,7 @@ Already set up? Open **`MERGEN.exe`** in the project folder. If you just cloned 
 
 - **Automatic routing** prepares qwen-fast in the background at launch. For ambiguous text tasks the local model assesses complexity. Reasoning uses qwen-chat when available and images use qwen-vision. One model stays resident at a time. With `qwen-main` registered, Qwen3.5 handles all three roles without reloading. If it cannot load, MERGEN uses the separate models.
 - **Everyday requests** that no built-in rule recognizes go to the local model. It sees the names in your Desktop, Documents, Downloads, Pictures, Music and Videos folders and what MERGEN did recently, and proposes steps. MERGEN checks each step and runs it when you named the target. If it had to guess, it asks first and runs on “yes”. File contents are not part of this.
-- **Hermes Agent** picks controls in the Screen panel. Install once with `python scripts/setup_hermes.py` in the project root.
+- The **Screen panel** picks controls with the model that is already loaded. Write a goal and press **Run**: MERGEN looks at the window, takes one step and looks again, up to 8 steps. It stops before buttons such as delete, send or pay unless your request asks for them.
 - Below a saved reply, select **Edit in new branch**, **Regenerate** or **Branch from here**. The original chat stays intact. Finish or clear any draft first.
 - Add preferences, relationships and goals in **Personal memory**. Add short project notes in **Projects**. Notes apply to regular text chats in the project. Private chats skip personal and project context.
 - Search **Sources** to highlight matches in the cited passages. Turkish speech is recognized by [ufakzeka-kulak](https://huggingface.co/veripazari/ufakzeka-kulak) (Apache-2.0), English by [Nemotron 3.5 ASR](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) (OpenMDW-1.1). Both run locally.
@@ -61,7 +61,7 @@ Use **Tasks** to save a request or reuse supported successful Windows steps. Nam
 
 ## Tool permissions
 
-MERGEN acts on your requests directly by default. **Settings → Permissions** switches between **Act directly** and **Ask first**, and sets each tool (web, files, microphone, clipboard, apps, terminal, Hermes, screen) to on, ask every time or off. In direct mode deleted files go to the Recycle Bin, edited files are backed up in `data/sohbetler/yedekler`, existing files are never overwritten, and “undo” reverses the last action.
+MERGEN acts on your requests directly by default. **Settings → Permissions** switches between **Act directly** and **Ask first**, and sets each tool (web, files, microphone, clipboard, apps, terminal, step planning, screen) to on, ask every time or off. In direct mode deleted files go to the Recycle Bin, edited files are backed up in `data/sohbetler/yedekler`, existing files are never overwritten, and “undo” reverses the last action.
 
 Choose a folder to restrict new imports, attachments and reindexing to that folder and its descendants. Use **Attach** when a folder is set. Existing copies and model files remain available. The desktop policy does not apply to the CLI. With **Ask first**, closing a window, writing files and running a terminal query require confirmation. Explicit blocks and the global pause take precedence.
 

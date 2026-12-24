@@ -254,6 +254,8 @@ function App() {
         window.dispatchEvent(new Event('mergen-emergency'))
         return
       }
+      // A reload would drop a private chat and an unsent draft.
+      if(desktop&&(event.key==='F5'||event.ctrlKey&&!event.altKey&&event.key.toLowerCase()==='r')){event.preventDefault();return}
       if(event.key==='Escape'&&!modal.current?.open&&!document.querySelector('dialog.panel[open]')){
         if(mobile.matches)setSide(false)
         controller.current?.abort()
@@ -347,7 +349,7 @@ function App() {
   useEffect(()=>{
     if(retry){setRetry(false);void send(true)}
   },[retry])
-  async function send(regenerate=false,provided?:string,steps?:Step[],spoken=false,progress?:(answer:string)=>void):Promise<string|undefined> {
+  async function send(regenerate=false,provided?:string,steps?:Step[],spoken=false,progress?:(answer:string)=>void,finished?:(meta?:Metrics)=>void):Promise<string|undefined> {
     let question = (provided??text).trim()
     if (forking || !question || controller.current || recording || attachments.loading) return
     if(tooLong){setError('fileQuestion');return}
@@ -455,6 +457,7 @@ function App() {
     controller.current = null
     setPending(undefined)
     if(!spoken)requestAnimationFrame(()=>input.current?.focus())
+    if(!failure&&!abort.signal.aborted)finished?.(meta)
     return !failure&&!abort.signal.aborted?answer:undefined
   }
 
@@ -542,14 +545,14 @@ function App() {
       else items[Math.min(next,items.length-1)]?.focus()
     }else if(e.key==='Enter'&&at<0&&!e.nativeEvent.isComposing){e.preventDefault();items[0]?.click()}
   }
-  const acting=!!pending&&(device==='Hermes'||progress?.phase==='act'||!!plan(pending.question,contextOf(chat.turns))?.length)
+  const acting=!!pending&&(progress?.phase==='act'||!!plan(pending.question,contextOf(chat.turns))?.length)
   const pulse:Pulse=halted?'halted':liveVoice?(voice==='record'?'hear':voice==='think'?'think':voice==='speak'?'speak':voice==='listen'?'listen':'idle')
     :recording?'hear':pending?(acting?'act':pending.answer?'write':'think'):'idle'
   const hour=new Date().getHours()
   const greeting=tr?(hour<5?'İyi geceler':hour<12?'Günaydın':hour<18?'İyi günler':'İyi akşamlar')
     :(hour<12&&hour>=5?'Good morning':hour<18&&hour>=5?'Good afternoon':'Good evening')
   const undo=pending||halted?undefined:undoable(chat.turns)
-  const waiting=progress?.phase==='act'&&progress.step?actionName(progress.step.op,tr)+': '+progress.step.target:device?(device==='Hermes'?(tr?'Görevi planlıyorum':'Planning the task'):(tr?'Modeli hazırlıyorum':'Loading the model')):
+  const waiting=progress?.phase==='act'&&progress.step?actionName(progress.step.op,tr)+': '+progress.step.target:device?(tr?'Modeli hazırlıyorum':'Loading the model'):
     progress?.phase==='web'?(tr?'Web’de arıyorum':'Searching the web'):progress?.phase==='pages'?(tr?'Kaynakları okuyorum':'Reading sources'):
     progress?.phase==='index'?(tr?'Dosyayı hazırlıyorum':'Preparing the file')+' '+progress.file+'/'+progress.files:
     progress?.phase==='align'?(tr?'Belgeleri eşleştiriyorum':'Matching documents'):progress?.phase==='merge'?(tr?'Bölümleri birleştiriyorum':'Combining sections'):
@@ -760,8 +763,14 @@ function App() {
     </main>
     {desktop&&dock==='screen'&&<ScreenDesk initial={screenQuery} tr={tr} mic={prefs.mic||''} close={()=>dockTo('')}/>}
     {desktop&&!secret&&<Routines tr={tr} visible={dock==='tasks'} close={()=>dockTo('')} last={chat.turns.at(-1)?.question}
+      covered={dock==='screen'||liveVoice}
       blocked={!!pending||!!recording||!!panel||halted||archived||!!text||!!hasFiles||attachments.loading||liveVoice||dock==='screen'}
-      run={(q,steps)=>send(false,q,steps)}/>}
+      run={async(q,steps)=>{
+        // An answer also comes back when a step failed or a question is still open.
+        let meta:Metrics|undefined
+        const answer=await send(false,q,steps,false,undefined,m=>{meta=m})
+        return !!answer&&!meta?.offer&&!meta?.question&&!(steps&&!meta?.actions?.length)&&!meta?.actions?.some(a=>a.status!=='ok')
+      }}/>}
     <dialog ref={modal} onCancel={()=>setPanel(undefined)} className={panel==='search'?'finder':desktop&&['disk','docs','model','memory'].includes(panel||'')?'wide':''} aria-labelledby="panelTitle"  onClick={e=>{if(e.target===modal.current)setPanel(undefined)}}>
       <div className="panel">
         <h2 id="panelTitle">{panel && (titles[panel])}<button className="icon" aria-label={t.close} onClick={()=>setPanel(undefined)}><X/></button></h2>

@@ -1,8 +1,22 @@
 use super::{chunk, emit, json, App, Instant, Result, Value};
 use mergen_core::history::Turn;
 use mergen_core::ollama_engine::Conversation;
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::io::Write;
+use std::process::Command;
+use std::time::Duration;
+
+/// How long a helper may stay silent, and how long it may take altogether.
+fn limits(op: &str) -> (Duration, Duration) {
+    let (quiet, total) = match op {
+        "web" => (60, 60),
+        // Reads attachments. Scanned pages report nothing until all are done.
+        "extract" => (super::documents::OCR_SECONDS, super::documents::OCR_SECONDS),
+        // These report their progress.
+        "analysis" | "compare" => (300, 1800),
+        _ => (600, 600),
+    };
+    (Duration::from_secs(quiet), Duration::from_secs(total))
+}
 
 pub fn process(req: &Value) -> Result<Value> {
     let mut cmd = Command::new("python");
@@ -30,36 +44,39 @@ pub fn process(req: &Value) -> Result<Value> {
         "\n",
         include_str!("../../../../python/desktop_media.py")
     );
-    let mut child = cmd
-        .args([
-            "-I",
-            "-X",
-            "utf8",
-            "-c",
-            &format!(
-                "import sys;exec(sys.stdin.buffer.read({}).decode('utf8'))",
-                SCRIPT.len()
-            ),
-            ".tools",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let mut input = std::io::BufWriter::new(child.stdin.take().unwrap());
-    input.write_all(SCRIPT.as_bytes())?;
-    serde_json::to_writer(&mut input, req)?;
-    input.flush()?;
-    drop(input);
+    cmd.args([
+        "-I",
+        "-X",
+        "utf8",
+        "-c",
+        &format!(
+            "import sys;exec(sys.stdin.buffer.read({}).decode('utf8'))",
+            SCRIPT.len()
+        ),
+        ".tools",
+    ]);
     let mut value = Value::Null;
-    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
-        let event: Value = serde_json::from_str(&line?)?;
-        if event.get("progress").is_some() {
-            emit(event)?;
-        } else {
-            value = event;
-        }
-    }
-    if !child.wait()?.success() || value.is_null() {
+    let finished = super::documents::supervise(
+        cmd,
+        |input| {
+            let mut input = std::io::BufWriter::new(input);
+            input.write_all(SCRIPT.as_bytes())?;
+            serde_json::to_writer(&mut input, req)?;
+            input.flush()
+        },
+        limits(req["op"].as_str().unwrap_or_default()),
+        super::canceled,
+        |line| {
+            let event: Value = serde_json::from_str(&line)?;
+            if event.get("progress").is_some() {
+                emit(event)?;
+            } else {
+                value = event;
+            }
+            Ok(())
+        },
+    )?;
+    if !finished || value.is_null() {
         return Err("invalidFile".into());
     }
     if let Some(code) = value["error"].as_str() {

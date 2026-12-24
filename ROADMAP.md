@@ -1,6 +1,17 @@
 # MERGEN geliştirme sırası ve yapılacaklar
 
-**Sıradaki iş: 24 Aralık sürümünün gerçek bilgisayarda denenmesi, ardından Paket 3'ün kalanı.** Ana sırada 1–10 bitti, 11. aşama (mobil erişim ve bildirimler) sırada. 11'e geçmeden önce aşağıdaki paketler tamamlanacak. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
+**Sıradaki iş: 24 Aralık akşam sürümünün kullanıcı tarafından denenmesi (ekran hedefi, hatırlatma bildirimi), ardından Paket 3 ve 4'ün kalanı (3.5, 3.8, 4.4, 4.7).** Ana sırada 1–10 bitti, 11. aşama (mobil erişim ve bildirimler) sırada. 11'e geçmeden önce aşağıdaki paketler tamamlanacak. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
+
+### 24 Aralık 2026 — Ekran hedefi, kalıcı hatırlatma ve sağlamlık
+
+- **Ekran:** Dosya Gezgini okunuyor (önce hata, şimdi deneme klasöründe 84 öğe). Öğeyi ve sıradaki adımı Hermes yerine yüklü model seçiyor (`desktop/screen.rs`). Seçim ortanca 1 sn. `python/check_screen.py` 48 örnekte 48 doğru. Örneklerin bir kısmı ayar yapılırken görüldü, bu sayı genel başarı oranı değildir.
+- **Hedef döngüsü:** Panelde "Alt klasör klasörünü aç" yazıp Uygula deyince pencereye bakar, bir adım atar, yeniden bakar. En fazla 8 adım. Yalnızca kullanıcının yazdığı sözcükler yazılabilir. İstekte yoksa silme, ödeme, gönderme, kapatma, kurma ve onaylama düğmelerinden önce durur (`screenPlan.ts` `checkStep`). Sesle ve sohbetten kendiliğinden başlamaz. Gerçek Gezgin'de 2 adımda açtı, yaklaşık 18 sn (`ui/test-screen.mjs`).
+- Gezgin'de "tıkla" dosyayı seçmek yerine açıyordu, yani program başlatabilirdi. Artık yalnızca seçer, Enter açar.
+- **Hatırlatmalar:** `tasks.sqlite3` ve modelsiz ayrı süreç (`desktop_worker --tasks`). Kapanınca kaybolmuyor, birbirini durdurmuyor, hata başarı sayılmıyor. Eski kayıtlar bir kez aktarılıyor, yedeği profilde kalıyor. Pencere önde değilken Windows bildirimi kodu var, **gerçekte denenmedi**.
+- **Sağlamlık:** İkinci açılış var olan pencereyi öne getirir. Sayfa veya tarayıcı süreci çökerse arayüz geri gelir (`--smoke-test --recovery`). İstek numaraları, yardımcı süre sınırları ve iptal eklendi. F5 ve Ctrl+R sayfayı yenilemez.
+- **Belgeler:** DOCX sekme ve satır sonu, cp1254 ve UTF-16 metin, Türkçe büyük harf eşleşmesi.
+- Doğrulama: fmt, clippy, Rust, 96 Python testi (5 atlandı), tsc, `test-intent`, `test-actions`, `test`, `test-tasks`, `test-assistant`, `test-desktop`, `test-voice`, `test-screen`, `check_tasks`, `check_permissions`, `check_hermes` ve paketli Windows testi geçti.
+- Hermes kaldırıldı (kullanıcı kararı): köprü, kurulum betiği ve `.tools` altındaki program. Qwen modelleri duruyor. İzin anahtarının adı `hermes` olarak kaldı, böylece eski izin ayarı geçerli. Alttaki eski Hermes notları tarihçedir.
 
 ### 24 Aralık 2026 — Gerçek kullanımın incelenmesi (00:59–01:08, 25 mesaj)
 
@@ -12,12 +23,12 @@
 - "Spotify'ı kontrol edebiliyor musun" sorusunu `abilities.ts` yanıtlıyor.
 - Bilinen: `CheckApps.cs` "stillOpen/direct" adımı bu değişikliklerden önceki kodla da başarısız.
 
-**Bilgisayar kullanımı araştırması** (kod değiştirilmedi)
-- [ ] Dosya Gezgini okunamıyor: `Assistant.cs` `Controls()` içinde `ControlType` boş olan öğe NullReferenceException veriyor.
-- [ ] `ScreenDesk.tsx` `locate()` modele yalnızca 1200 karakter gönderiyor, Gezgin'de 105 öğenin 43'ü sığıyor. `hermes.rs` 5000 kabul ediyor.
-- [ ] Her ekran planı için Hermes yeniden başlatılıyor, yalnızca içe aktarma 5,25 sn. Planı hazır yerel modele taşı.
+**Bilgisayar kullanımı araştırması**
+- [x] Dosya Gezgini okunamıyor: `Assistant.cs` `Controls()` içinde `ControlType` boş olan öğe NullReferenceException veriyor.
+- [x] `ScreenDesk.tsx` `locate()` modele yalnızca 1200 karakter gönderiyor, Gezgin'de 105 öğenin 43'ü sığıyor. `hermes.rs` 5000 kabul ediyor.
+- [x] Her ekran planı için Hermes yeniden başlatılıyor, yalnızca içe aktarma 5,25 sn. Planı hazır yerel modele taşı.
 - [ ] Spotify gibi içeriğini Windows'a bildirmeyen pencereler için görüntüden hedef bulma yok. Kurulu Qwen3.5 4B tek geçişte 16 hedefin 13'ünü buldu, ortanca 8,4 sn.
-- [ ] Hedefe kadar gözle, uygula, doğrula döngüsü yok, yalnızca sabit kalıplar tanınıyor.
+- [x] Hedefe kadar gözle, uygula, doğrula döngüsü yok, yalnızca sabit kalıplar tanınıyor.
 
 ### 24 Aralık 2026 — Yeni arayüz, doğrudan işlem ve hafıza onarımı
 
@@ -99,19 +110,19 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 **Paket 3 — Süreç ve protokol** (11'in ön koşulu)
 - [x] 3.1 **[O]** Durdur, Esc ve sesle araya girme tüm işçiyi kapatıyor, model yeniden yükleniyor. Önceki ölçümlerde ilk yükleme 10,75 ve 31,14 saniye. İstek bazında iptal ekle, süreç sonlandırmayı acil durdurmaya bırak. `chat.ts`, `MainWindow.cs` `StopWorker`
   - Uygulandı (23 Aralık 2026): Durdur ve sesle araya girme yalnızca o isteği kesiyor, model yüklü kalıyor. Sesle kesince o ana kadar söylenen yanıt kaydediliyor. Bilgisayarda ölçüldü: iptal 0,02 saniye, sonraki sorunun ilk sözcüğü 0,64 saniye. 5 saniyede durmazsa işçi eskisi gibi kapatılıyor. 20 ardışık iptal denenmedi.
-- [ ] 3.2 **[D, sahte bağlantıyla]** Mesajlarda istek kimliği yok. İptal anında geç gelen yanıt sonraki isteğe yazılabiliyor. Aynı eksik anlamsal arama işçisinde de var. JS, C#, Rust ve Python'da `id` kullan. `chat.ts`, `recall.rs`
-- [ ] 3.3 **[O]** Belge, OCR ve web yardımcılarında genel süre sınırı yok. Takılan yardımcı uygulamayı meşgul bırakır. `desktop/media.rs` `process`, `documents.rs`
-- [ ] 3.4 **[O]** Tek kopya denetimi yok. İkinci açılış aynı profili ve veritabanını kullanır. Var olan pencereyi öne getir. `Program.cs`
+- [x] 3.2 **[D, sahte bağlantıyla]** Mesajlarda istek kimliği yok. İptal anında geç gelen yanıt sonraki isteğe yazılabiliyor. Aynı eksik anlamsal arama işçisinde de var. JS, C#, Rust ve Python'da `id` kullan. `chat.ts`, `recall.rs`
+- [x] 3.3 **[O]** Belge, OCR ve web yardımcılarında genel süre sınırı yok. Takılan yardımcı uygulamayı meşgul bırakır. `desktop/media.rs` `process`, `documents.rs`
+- [x] 3.4 **[O]** Tek kopya denetimi yok. İkinci açılış aynı profili ve veritabanını kullanır. Var olan pencereyi öne getir. `Program.cs`
 - [ ] 3.5 **[O]** Ctrl+Shift+X her uygulamadan alınıyor. VS Code'da Uzantılar yerine MERGEN'i durdurur. Kısayolu ayarlanabilir yap, kayıt başarısızsa bildir. `MainWindow.cs`
-- [ ] 3.6 **[O]** WebView2 çökmesi ele alınmıyor (`ProcessFailed`). **[?]** F5 ile yenileme gizli sohbeti düşürebilir. `MainWindow.cs`
+- [x] 3.6 **[O]** WebView2 çökmesi ele alınmıyor (`ProcessFailed`). **[?]** F5 ile yenileme gizli sohbeti düşürebilir. `MainWindow.cs`
 - [x] 3.7 **[O]** Anlamsal arama işçisinin komut satırı 30.370 karakter, Windows sınırı 32.767. Kaynağı stdin ile gönder. `recall.rs`
 - [ ] 3.8 `desktop_worker` programını `examples/` altından asıl bir binary hedefine taşı. `build.py`, testler ve README yollarını güncelle.
 - Bitti sayılır: iptalden sonraki yanıt model yüklenmeden başlar, geç yanıt atılır, 20 ardışık iptalde sohbet karışmaz.
 
 **Paket 4 — Belgeler ve ses**
-- [ ] 4.1 **[D]** DOCX sekme ve satır sonları siliniyor. "Fiyat⇥100 TL" "Fiyat100 TL" oluyor. `documents.py`
-- [ ] 4.2 **[D]** Türkçe Excel'den gelebilen cp1254 ve UTF-16 CSV/TXT dosyaları reddediliyor. `documents.py`
-- [ ] 4.3 **[D]** "YILLIK İZİN" ile "yıllık izin" eşleşmiyor. Web araması düzeltildi, belge analizi kaldı. `full_document.py`
+- [x] 4.1 **[D]** DOCX sekme ve satır sonları siliniyor. "Fiyat⇥100 TL" "Fiyat100 TL" oluyor. `documents.py`
+- [x] 4.2 (dosya önizlemesi hâlâ yalnızca UTF-8, `desktop/windows.rs`) **[D]** Türkçe Excel'den gelebilen cp1254 ve UTF-16 CSV/TXT dosyaları reddediliyor. `documents.py`
+- [x] 4.3 **[D]** "YILLIK İZİN" ile "yıllık izin" eşleşmiyor. Web araması düzeltildi, belge analizi kaldı. `full_document.py`
 - [ ] 4.4 **[D]** Karşılaştırma aynı değeri bazen farklı gösteriyor. Parçalara bölmeden önce karşılaştır. `compare_documents.py`
 - [x] 4.5 **[D]** "yaz" var olan dosyanın içeriğini değiştiriyor, onay ekranı kaybolacak metni göstermiyor. Fark göster ve yedek al. "ekle" yeni satırdan başlasın. `chat.ts`, `desktop/windows.rs`
 - [x] 4.6 **[O]** Sesli sohbette 25 saniye içinde aynı sözü tekrarlamak yankı sayılıyor. Öksürük veya klavye sesi düşünme aşamasında yanıtı kesebiliyor. `LiveVoice.tsx`
@@ -136,10 +147,10 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 **11. Mobil erişim ve bildirimler**
 
 **11.1 Arka plan çekirdeği**
-- [ ] Görevleri localStorage'dan ayrı bir `tasks.sqlite3` dosyasına taşı (WAL, sürümlü şema, UTC zaman). Mevcut kayıtları bir kez aktar.
-- [ ] Zamanlayıcıyı React'ten çıkar ve sohbet işçisinden ayır. İşçi tek istek işliyor ve boşta kapanıyor. Model yüklü olmadan çalışabilsin.
-- [ ] Bugünkü kayıp yollarını kapat **[O]**: kapatılmayan hatırlatma sonrakileri durduruyor, taslak metin veya açık panel hatırlatmayı susturuyor, tek seferlik hatırlatma gösterilmeden siliniyor, işlem hatası başarı sayılıyor. `Routines.tsx`
-- [ ] Bekliyor, tetiklendi ve görüldü durumları, kaçırılan görev, tekrar deneme ve sonuç kaydı.
+- [x] Görevleri localStorage'dan ayrı bir `tasks.sqlite3` dosyasına taşı (WAL, sürümlü şema, UTC zaman). Mevcut kayıtları bir kez aktar.
+- [x] Zamanlayıcıyı React'ten çıkar ve sohbet işçisinden ayır. İşçi tek istek işliyor ve boşta kapanıyor. Model yüklü olmadan çalışabilsin.
+- [x] Bugünkü kayıp yollarını kapat **[O]**: kapatılmayan hatırlatma sonrakileri durduruyor, taslak metin veya açık panel hatırlatmayı susturuyor, tek seferlik hatırlatma gösterilmeden siliniyor, işlem hatası başarı sayılıyor. `Routines.tsx`
+- [x] Bekliyor, tetiklendi ve görüldü durumları, kaçırılan görev, tekrar deneme ve sonuç kaydı.
 - [ ] Kapatınca tepsiye inme, tepside Çıkış seçeneği, isteğe bağlı Windows ile başlatma. Tepsi şu an yalnızca Hızlı erişim açıkken görünüyor.
 - [ ] "Beni 5 dakika sonra uyar" cümlesiyle hatırlatma oluşturma.
 - Bitti sayılır: pencere gizli ve model işçisi kapalıyken görev zamanında tetiklenir, uygulama yeniden açıldığında kaçırılan görev görünür.

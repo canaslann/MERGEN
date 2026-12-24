@@ -1,6 +1,9 @@
 """Bounded, extractive first pass across every attachment, including private chats."""
 import re
 
+if "MERGEN_RECALL_WORKER" not in globals():
+    from documents import normalize
+
 
 HEADING = re.compile(
     r"(?:^|\s)(?:#{1,6}\s+|(?:chapter|section|bölüm|kısım)\s+\d+\s*[:.–-]?\s*|"
@@ -33,7 +36,7 @@ def ranges(parts, limit=16):
 
 def analyze(req, unpack, notify):
     """Use document order for coverage and preserve verbatim evidence for navigation."""
-    words = set(re.findall(r"\w{4,}", req["prompt"].casefold()))
+    words = set(re.findall(r"\w{4,}", normalize(req["prompt"])))
     results = []
     files = req["files"]
     for index, doc in enumerate(files):
@@ -52,7 +55,7 @@ def analyze(req, unpack, notify):
                     line = line.strip()
                     if not line:
                         continue
-                    terms = set(re.findall(r"\w{4,}", line.casefold()))
+                    terms = set(re.findall(r"\w{4,}", normalize(line)))
                     score = (4 * len(words.intersection(terms)) + 2 * bool(SIGNAL.search(line))
                              + 1.2 * bool(re.search(r"\d", line)) + min(len(terms), 15) / 10
                              + .5 * line.endswith((".", "!", "?")) - 6 * (line in seen)
