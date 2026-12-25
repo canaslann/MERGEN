@@ -1,6 +1,7 @@
 """Bounded comparison of chat snapshots. Never opens the shared document index."""
 import os
 import re
+import unicodedata
 
 if "MERGEN_RECALL_WORKER" not in globals():
     from documents import Encoder, normalize, STOP
@@ -22,6 +23,8 @@ FIELDS = [
     ("Konum", "Location", r"konum|location"),
 ]
 FIELD = re.compile(r"\b(?:" + "|".join(f"(?P<f{i}>{item[2]})" for i,item in enumerate(FIELDS)) + r")\b")
+VARIANTS = str.maketrans("‐‑‒–—−’‘“”", "------''\"\"")
+OVERLAP = 60  # The same as in documents.chunks.
 LABEL = re.compile(r"^([^:=]{2,48}?)\s*[:=]\s*(.+)$")
 
 
@@ -44,26 +47,63 @@ def identify(line):
     return "text:"+(shape if len(re.findall(r"[^\W\d_]+", shape))>=2 else norm), None, line
 
 
-def candidates(parts, focus, report):
-    found = {}
+def comparable(value):
+    """The same value may differ in spacing, letter case or final punctuation."""
+    value = unicodedata.normalize("NFC", value).translate(VARIANTS).casefold()
+    value = value.replace("ı", "i").replace("i\u0307", "i")
+    value = re.sub(r"(?<=\d)\s+(?=[^\W\d]|[%₺€$£])|(?<=[%₺€$£])\s+(?=\d)", "", re.sub(r"\s+", " ", value))
+    return value.strip(" .,;:") or value
+
+
+def whole_lines(parts, report):
+    """Undo the overlapping cuts of `chunks`, so that a line reads the same
+    wherever the cut fell. Yields its part, page, surrounding text and the line."""
     step = max(1,len(parts)//60)
+    tail, home, before = "", None, None
     for i,(page,body) in enumerate(parts):
         if (i+1)%step==0 or i+1==len(parts):
             report(i+1)
-        for raw in re.split(r"\n+|(?<=[.!?;])\s+",body):
-            line = raw.strip(" \t#*•").rstrip(".;")
-            if len(line)<2:
-                continue
-            key, title, value = identify(line)
-            terms = set(re.findall(r"\w+", normalize(line)))
-            score = 5*len(terms & focus) + 2*bool(title) + bool(re.search(r"\d",line))
-            item = dict(key=key, title=title, score=score, value=value, page=page,
-                        part=i+1, text=line, context=body)
-            old = found.get(key)
-            if old is None or (not title and old["score"] < score):
-                found[key] = item
-            elif value != old["value"] and title:
-                old["multiple"] = True
+        joined = before is not None and before[0]==page and body[:OVERLAP]==before[1][-OVERLAP:]
+        before = (page,body)
+        fresh = body[OVERLAP:] if joined else body
+        if not joined and tail:
+            yield *home, tail
+            tail = ""
+        *lines, rest = re.split(r"\n+|(?<=[.!?;])\s+",tail+fresh)
+        here = (i+1,page,body)
+        if tail:
+            # Began in an earlier part. Show both, unless this one has all of it.
+            first = lines[0] if lines else rest
+            origin = here if first in body else (home[0],page,home[2]+fresh)
+        else:
+            origin = here
+        for line in lines:
+            yield *origin, line
+            origin = here
+        tail, home = rest, origin
+        if len(tail)>1000:
+            yield *home, tail
+            tail = ""
+    if tail:
+        yield *home, tail
+
+
+def candidates(parts, focus, report):
+    found = {}
+    for part,page,body,raw in whole_lines(parts,report):
+        line = raw.strip(" \t#*•").rstrip(".;")
+        if len(line)<2:
+            continue
+        key, title, value = identify(line)
+        terms = set(re.findall(r"\w+", normalize(line)))
+        score = 5*len(terms & focus) + 2*bool(title) + bool(re.search(r"\d",line))
+        item = dict(key=key, title=title, score=score, value=value, page=page,
+                    part=part, text=line, context=body)
+        old = found.get(key)
+        if old is None or (not title and old["score"] < score):
+            found[key] = item
+        elif title and comparable(value) != comparable(old["value"]):
+            old["multiple"] = True
         if len(found)>512:
             found = {c["key"]:c for c in sorted(found.values(),key=lambda x:-x["score"])[:128]}
     selected = sorted(found.values(),key=lambda c:-c["score"])[:48]
@@ -109,8 +149,8 @@ def field_summary(rows, prompt):
             values = {}
             for i,c in enumerate(row["cells"],1):
                 if c:
-                    values.setdefault(c["value"],[]).append(f"[{i}]")
-            facts = " · ".join(f"{v} {''.join(ids)}" for v,ids in values.items())
+                    values.setdefault(comparable(c["value"]),(c["value"],[]))[1].append(f"[{i}]")
+            facts = " · ".join(f"{v} {''.join(ids)}" for v,ids in values.values())
             lines.append(row["title"][lang]+" — "+facts)
         if lines:
             sections.append("**"+(tr,en)[lang]+"**\n"+"\n".join(lines[:3]))
@@ -157,7 +197,7 @@ def compare_documents(req, unpack, notify, progress, root):
     rows = []
     for key,cells in aligned.items():
         filled = [c for c in cells if c]
-        values = {c["value"] for c in filled}
+        values = {comparable(c["value"]) for c in filled}
         if len(filled)==1:
             kind = "single"
         elif any(c.get("multiple") or c["key"]!=key for c in filled):

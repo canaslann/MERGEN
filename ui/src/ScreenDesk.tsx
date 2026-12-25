@@ -3,6 +3,7 @@ import {ArrowDown,ArrowUp,AudioLines,Eye,Maximize2,Minimize2,MousePointer2,Refre
 import {rpc,needsReview} from './chat'
 import {parseActions,fold,controlList,mayPursue,checkStep,settle,riskyFor,type Action,type Step} from './screenPlan'
 import {LiveVoice} from './LiveVoice'
+import {keyName} from './shortcut'
 
 type Target={hwnd:number,pid:number,born:number,title:string,app:string}
 type Item={index:number,identity:string,label:string,role:string,clickable:boolean,writable:boolean,scroll:boolean,focused?:boolean,x:number,y:number,width:number,height:number}
@@ -314,7 +315,7 @@ export function ScreenDesk({tr,close,mic,initial}:Props){
         {point&&<div className="duo"><button disabled={!!busy} onClick={()=>act('point')}>{t('İmleci taşı','Point')}</button><button disabled={!!busy} onClick={()=>act('clickPoint')}>{t('Noktaya tıkla','Click point')}</button></div>}
         <input placeholder={t('Öğelerde ara','Filter controls')} value={filter} onChange={e=>find(e.target.value)}/>
         <div className="nodes">{controls.map(c=><button key={c.index} disabled={!!busy} aria-pressed={c===item} onClick={()=>choose(c)}>{c.label||'—'}<small>{tr?({Button:'Düğme',Edit:'Metin alanı',TitleBar:'Başlık',MenuBar:'Menü',MenuItem:'Seçenek',Hyperlink:'Bağlantı',CheckBox:'Onay kutusu',TabItem:'Sekme',Document:'Belge'} as Record<string,string>)[c.role]||c.role:c.role}</small></button>)}</div>
-        <small>{t('Nokta seçimi için Shift + tık · Acil durdurma Ctrl + Shift + X','Shift + click to choose a point · Emergency stop Ctrl + Shift + X')}</small>
+        <small>{t('Nokta seçimi için Shift + tık · Acil durdurma ','Shift + click to choose a point · Emergency stop ')+keyName()}</small>
         {history.map((h,i)=><small key={i}>{i+1}. {h}</small>)}
       </>}
     </div>

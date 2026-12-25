@@ -77,7 +77,7 @@ def build():
         "/reference:Microsoft.Web.WebView2.Core.dll", "/reference:Microsoft.Web.WebView2.WinForms.dll",
         *[f"/resource:{file},{name}" for name,file in resources.items()],
         ROOT / "ui/windows/Program.cs", ROOT / "ui/windows/MainWindow.cs", ROOT / "ui/windows/DesktopApps.cs",
-        ROOT / "ui/windows/SystemActions.cs"
+        ROOT / "ui/windows/SystemActions.cs", ROOT / "ui/windows/Startup.cs"
     ], cwd=OUT, check=True)
     # Windows locks a running image against replacement, but allows renaming.
     app = ROOT / "MERGEN.exe"

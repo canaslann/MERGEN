@@ -2,6 +2,8 @@ import {read,mayAct,looksLikeAction,type Context,type Item,type Step} from './in
 import {siteOf,searchUrl,songSearch,webUrl} from './sites.ts'
 import {told,failed,hint,asked,targetOf,placeName,placeOf,quoted,type ActionResult,type Reply} from './actions.ts'
 import {abilities,asksAbilities,type State} from './abilities.ts'
+import {readReminder,timeName} from './reminders.ts'
+import {keyName} from './shortcut.ts'
 export type {ActionResult} from './actions.ts'
 export type Attachment={vision?:boolean,image?:string,name:string,key:string,size:number,parts?:[number,string][],packed?:string,busy?:boolean,ocr?:number,chart?:boolean,indexed?:boolean,dimensionsOnly?:boolean,partialOcr?:boolean}
 export type Section={start:number,end:number,heading:string,page:number,part:number,text:string,context:string}
@@ -11,7 +13,7 @@ export type Progress={phase:'web'|'pages'|'index'|'scan'|'merge'|'align'|'write'
 export type Match={value:string,text:string,context:string,page:number,part:number,multiple?:boolean}
 export type Comparison={semantic:boolean,rows:{kind:'same'|'different'|'related'|'single',title:[string,string]|null,cells:(Match|null)[]}[]}
 export type Source={name:string,page:number,part:number,text:string,sections?:Section[],reranked?:boolean,mode?:'hybrid'|'sampled'|'keyword'|'summary'|'excerpt'|'analysis'}
-export type Metrics = {webMissed?:boolean,saveDelayed?:boolean,memory?:'save'|'forget'|'list',windows?:boolean,actions?:ActionResult[],undone?:boolean,offer?:Step[],question?:string,searchMs?:number,web?:WebResult,model?:string,comparison?:Comparison,cached?:boolean,files?:Attachment[],sources?:Source[],id?:number, source?:number, unsaved?:boolean, tokens:number, ms:number, first:number, context:number, changed?:boolean}
+export type Metrics = {webMissed?:boolean,saveDelayed?:boolean,memory?:'save'|'forget'|'list',windows?:boolean,actions?:ActionResult[],undone?:boolean,offer?:Step[],question?:string,reminder?:string,searchMs?:number,web?:WebResult,model?:string,comparison?:Comparison,cached?:boolean,files?:Attachment[],sources?:Source[],id?:number, source?:number, unsaved?:boolean, tokens:number, ms:number, first:number, context:number, changed?:boolean}
 type Action = {action:'private'|'leave'|'new'|'search'|'memory'|'help'}
 export type Turn = {question:string,answer:string,meta?:Metrics,files?:Attachment[]}
 export type Chat = {id:string,turns:Turn[],title?:string,updated?:string}
@@ -197,6 +199,43 @@ export function taskRpc(request:object):Promise<TaskList>{
     host.postMessage('tasks:'+JSON.stringify({...request,rid}))
   })
 }
+// Reminders from a sentence have nothing to run. One-time ones go away once read.
+export const onlyNote=(id:string)=>/^(?:once|every)-/.test(id)
+export const oneTime=(id:string)=>id.startsWith('once-')
+async function remind(reading:NonNullable<ReturnType<typeof readReminder>>,prompt:string,secret:boolean,tr:boolean,
+  local:(answer:string,more?:Partial<Metrics>)=>Metrics):Promise<Metrics>{
+  const t=(a:string,b:string)=>tr?a:b
+  if('problem' in reading)return local({
+    when:t('Ne zaman hatırlatayım? Örneğin “10 dakika sonra” veya “yarın 9’da” yaz.','When should I remind you? For example “in 10 minutes” or “tomorrow at 9”.'),
+    past:t('Bu zaman geçmişte kaldı. İleri bir saat yaz.','That time has passed. Give me a later one.'),
+    event:t('Bunu takip edemem, yalnızca belirli bir saatte hatırlatabilirim. Hangi saatte hatırlatayım?','I cannot watch for that. I can only remind you at a set time. When should that be?'),
+    repeat:t('Şimdilik yalnızca tek seferlik veya her gün aynı saatte hatırlatabilirim. Hatırlatma kurmadım.','For now I can only remind you once or daily at the same time. I did not set a reminder.')
+  }[reading.problem],reading.problem==='repeat'?undefined:{reminder:reading.rest===undefined?prompt:(tr?'hatırlat':'remind me')+(reading.rest?(tr?': ':' to ')+reading.rest:'')})
+  if(secret)return local(t('Gizli sohbette hiçbir şey kaydetmem, hatırlatma da kurmadım. Normal bir sohbette yazarsan kurarım.','I save nothing in a private chat, so I did not set a reminder. Ask me in a normal chat.'))
+  try{
+    if('list' in reading){
+      const {tasks}=await taskRpc({op:'list'})
+      const rows=(tasks as {title:string,due?:number,daily?:boolean}[]).filter(r=>r.due).sort((a,b)=>a.due!-b.due!)
+      if(!rows.length)return local(t('Kurulu hatırlatman yok.','You have no reminders.'))
+      return local(rows.map(r=>'- '+timeName(r.due!,tr)+(r.daily?t(' (her gün)',' (daily)'):'')+' · '+r.title).join('\n')+'\n\n'+
+        t('Kaldırmak için **Görevler** panelini aç.','Open the **Tasks** panel to remove one.'))
+    }
+    const {title,due,daily}=reading.reminder,at=timeName(due,tr)
+    let list:TaskList|undefined
+    // Names are unique, and drinking water twice is fine.
+    for(let i=1;!list;i++){
+      const name=(title.slice(0,120)||t('Hatırlatma','Reminder'))+(i>1?' ('+i+')':'')
+      try{list=await taskRpc({op:'add',task:{id:(daily?'every-':'once-')+crypto.randomUUID(),title:name,prompt:title||name,due,daily,auto:false}})}
+      catch(e){if(e!=='duplicate'||i>50)throw e}
+    }
+    window.dispatchEvent(new CustomEvent('mergen-tasks',{detail:list}))
+    return local((daily?t('Tamam, her gün hatırlatacağım. İlki ','OK, I will remind you every day, first '):t('Tamam, ','OK, I will remind you '))+'**'+at+'**'+
+      (daily?'':t(' için hatırlatma kurdum',''))+(title?': '+title:'')+'.')
+  }catch(e){
+    return local(e==='full'?t('En fazla 50 görev kaydedebilirim. Görevler panelinden birini kaldır.','I can keep 50 tasks. Remove one in the Tasks panel.'):
+      t('Hatırlatmayı kuramadım. Zamanlayıcıya ulaşamıyorum.','I could not set the reminder. The scheduler is unavailable.'))
+  }
+}
 export function onTasksDue(listen:(list:TaskList)=>void){
   const receive=({data}:MessageEvent)=>{if(data.lane==='tasks'&&data.event==='due')listen(data.result)}
   host?.addEventListener('message',receive)
@@ -275,11 +314,18 @@ export async function stream(prompt:string,chat:Chat,files:Attachment[],secret:b
       return run(steps)
     }
     if(replay&&!options.regenerate)return run(replay)
+    // "Su içmemi hatırlat" was asked "when?", and this is the answer.
+    const open=chat.turns.at(-1)?.meta?.reminder
+    const direct=readReminder(prompt)
+    const joined=open&&prompt.length<60&&!(direct&&'reminder' in direct)?readReminder(prompt+' '+open):undefined
+    const wanted=joined&&'reminder' in joined?joined:direct
+    if(wanted&&options.regenerate)return local(tr?'Tekrar kurmak için isteği yeni mesaj olarak gönder.':'Send a new message to set it again.')
+    if(wanted)return remind(wanted,prompt,secret,tr,(answer,more)=>local(answer,{windows:false,...more}))
     const topic=asksAbilities(prompt)
     if(topic){
       const rules=await rpc<State>({op:'permissions'},signal).catch(():State=>({}))
       const memory=secret?undefined:await rpc<{enabled:boolean}>({op:'memory'},signal).then(m=>m.enabled).catch(()=>undefined)
-      const answer=abilities(topic,{...rules,webMode:options.web,private:secret,memory},tr,spoken)
+      const answer=abilities(topic,{...rules,stopKey:keyName(),webMode:options.web,private:secret,memory},tr,spoken)
       append(answer)
       const here:Metrics={unsaved:true,tokens:0,context:0,first:0,ms:0}
       if(secret||options.regenerate)return here

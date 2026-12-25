@@ -314,6 +314,8 @@ dialog::backdrop{background:var(--veil)}
 .setting>span,.feature>span{flex:1;min-width:0}
 .setting small,.feature small{display:block}
 .setting>input:not([type=checkbox]){margin-left:auto;width:200px}
+.setting .keys{white-space:nowrap;padding:7px 12px;border:1px solid var(--line);border-radius:10px;min-width:120px;text-align:center}
+.setting .keys[aria-pressed=true]{border-color:var(--tq);color:var(--tq)}
 .setting.link svg{color:var(--faint)}
 .setting.link:hover span{color:var(--tq-light)}
 .scope{flex-wrap:wrap}

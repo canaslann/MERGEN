@@ -203,6 +203,8 @@ impl App {
             return Err("invalidFile".into());
         }
         let full = req["analysis"] == true && !compare && !visual;
+        // Results saved by an earlier way of comparing are not shown again.
+        let version = if compare { 2 } else { 1 };
         let mut cached = None;
         if (full || compare)
             && req["regenerate"] != true
@@ -219,7 +221,7 @@ impl App {
                     return;
                 }
                 if let Some(meta) = details.and_then(|v| serde_json::from_str::<Value>(&v).ok()) {
-                    if meta["analysisVersion"] == 1
+                    if meta["analysisVersion"] == version
                         && meta["model"] == model
                         && meta["comparison"].is_object() == compare
                         && meta["files"] == req["files"]
@@ -411,7 +413,7 @@ impl App {
                 result["comparison"] = comparison;
             }
             if full || compare {
-                result["analysisVersion"] = json!(1);
+                result["analysisVersion"] = json!(version);
             }
             (answer, tokens, result)
         };

@@ -1,6 +1,15 @@
 # MERGEN geliştirme sırası ve yapılacaklar
 
-**Sıradaki iş: 24 Aralık akşam sürümünün kullanıcı tarafından denenmesi (ekran hedefi, hatırlatma bildirimi), ardından Paket 3 ve 4'ün kalanı (3.5, 3.8, 4.4, 4.7).** Ana sırada 1–10 bitti, 11. aşama (mobil erişim ve bildirimler) sırada. 11'e geçmeden önce aşağıdaki paketler tamamlanacak. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
+**Sıradaki iş: 25 Aralık sürümünün kullanıcı tarafından denenmesi (Windows bildirimi, tepsi, ekran hedefi), ardından Paket 3 ve 4'ün kalanı (3.8, 4.7) ve 11.2 bildirimler.** Ana sırada 1–10 bitti, 11. aşama (mobil erişim ve bildirimler) başladı, 11.1 kodu tamam. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
+
+### 25 Aralık 2026 — Karşılaştırma, kısayol, tepsi ve cümleyle hatırlatma
+
+- **Karşılaştırma (4.4):** Uzun metin 60 karakter çakışan parçalara bölündüğü için kesilen satır farklı görünüyordu. Satırlar karşılaştırmadan önce birleştiriliyor. Boşluk, büyük harf, son noktalama ve "100TL" yazımı fark sayılmıyor, `10²` ile `102` farklı kalıyor. Eski kayıtlı sonuçlar yeniden hesaplanıyor (`analysisVersion` 2).
+- **Kısayol (3.5):** Ayarlar → Acil durdurma kısayolu. Varsayılan Ctrl+Shift+X kaldı, yani değiştirilene kadar VS Code'daki kısayolun yerine geçer. Kısayolu başka program almışsa ana ekranda uyarı çıkar. `ui/src/shortcut.ts`
+- **Tepsi (11.1):** Pencereyi kapatınca MERGEN tepside kalır, sağ tık → Çık kapatır. Kapanınca mikrofon ve gizli sohbet sonlanır, model 1 dakika boşta kalınca bellekten çıkar. Ayarlardan kapatılabilir. "Windows ile başlat" varsayılan kapalı, pencere ve sayfa yüklemeden başlar (`--tray`, `ui/windows/Startup.cs`).
+- **Cümleyle hatırlatma (11.1):** `ui/src/reminders.ts`, modelsiz. Tek seferlik ve günlük. Zaman eksikse sorar, haftalık tekrarı ve "yağmur yağarsa" gibi koşulları yapamayacağını söyler, gizli sohbette kurmaz. Örnekler `tests/reminders.txt`. Kurallar yazılırken görülmemiş 45 cümlede sıradan hiçbir cümle hatırlatma sayılmadı, bir cümlenin saati yanlıştı, sonra düzeltildi.
+- "Yarın saat 9'da Chrome'u aç" gibi ileri tarihli işlemler hâlâ yalnızca Görevler panelinden kurulur.
+- Doğrulama: fmt, clippy, 142 Rust testi (2 atlandı), 99 Python testi (5 atlandı), tsc, `test-intent`, `test-reminders`, `test-actions`, `test`, `test-tasks`, `test-voice`, `test-assistant`, `test-desktop` (`--compare` dahil), `check_tasks`, `check_permissions`, `check_desktop`, paketli testler (`--smoke-test`, `--recovery`, `--tray`) geçti. **Gerçekte denenmeyenler:** Windows bildiriminin görünmesi, oturum açılınca başlama. Model kullanan testler aynı anda çalıştırılırsa zaman aşımına uğruyor, sırayla çalıştır.
 
 ### 24 Aralık 2026 — Ekran hedefi, kalıcı hatırlatma ve sağlamlık
 
@@ -113,7 +122,7 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 - [x] 3.2 **[D, sahte bağlantıyla]** Mesajlarda istek kimliği yok. İptal anında geç gelen yanıt sonraki isteğe yazılabiliyor. Aynı eksik anlamsal arama işçisinde de var. JS, C#, Rust ve Python'da `id` kullan. `chat.ts`, `recall.rs`
 - [x] 3.3 **[O]** Belge, OCR ve web yardımcılarında genel süre sınırı yok. Takılan yardımcı uygulamayı meşgul bırakır. `desktop/media.rs` `process`, `documents.rs`
 - [x] 3.4 **[O]** Tek kopya denetimi yok. İkinci açılış aynı profili ve veritabanını kullanır. Var olan pencereyi öne getir. `Program.cs`
-- [ ] 3.5 **[O]** Ctrl+Shift+X her uygulamadan alınıyor. VS Code'da Uzantılar yerine MERGEN'i durdurur. Kısayolu ayarlanabilir yap, kayıt başarısızsa bildir. `MainWindow.cs`
+- [x] 3.5 **[O]** Ctrl+Shift+X her uygulamadan alınıyor. VS Code'da Uzantılar yerine MERGEN'i durdurur. Kısayolu ayarlanabilir yap, kayıt başarısızsa bildir. `MainWindow.cs`
 - [x] 3.6 **[O]** WebView2 çökmesi ele alınmıyor (`ProcessFailed`). **[?]** F5 ile yenileme gizli sohbeti düşürebilir. `MainWindow.cs`
 - [x] 3.7 **[O]** Anlamsal arama işçisinin komut satırı 30.370 karakter, Windows sınırı 32.767. Kaynağı stdin ile gönder. `recall.rs`
 - [ ] 3.8 `desktop_worker` programını `examples/` altından asıl bir binary hedefine taşı. `build.py`, testler ve README yollarını güncelle.
@@ -123,7 +132,7 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 - [x] 4.1 **[D]** DOCX sekme ve satır sonları siliniyor. "Fiyat⇥100 TL" "Fiyat100 TL" oluyor. `documents.py`
 - [x] 4.2 (dosya önizlemesi hâlâ yalnızca UTF-8, `desktop/windows.rs`) **[D]** Türkçe Excel'den gelebilen cp1254 ve UTF-16 CSV/TXT dosyaları reddediliyor. `documents.py`
 - [x] 4.3 **[D]** "YILLIK İZİN" ile "yıllık izin" eşleşmiyor. Web araması düzeltildi, belge analizi kaldı. `full_document.py`
-- [ ] 4.4 **[D]** Karşılaştırma aynı değeri bazen farklı gösteriyor. Parçalara bölmeden önce karşılaştır. `compare_documents.py`
+- [x] 4.4 **[D]** Karşılaştırma aynı değeri bazen farklı gösteriyor. Parçalara bölmeden önce karşılaştır. `compare_documents.py`
 - [x] 4.5 **[D]** "yaz" var olan dosyanın içeriğini değiştiriyor, onay ekranı kaybolacak metni göstermiyor. Fark göster ve yedek al. "ekle" yeni satırdan başlasın. `chat.ts`, `desktop/windows.rs`
 - [x] 4.6 **[O]** Sesli sohbette 25 saniye içinde aynı sözü tekrarlamak yankı sayılıyor. Öksürük veya klavye sesi düşünme aşamasında yanıtı kesebiliyor. `LiveVoice.tsx`
   - Uygulandı (23 Aralık 2026): sesli sohbet baştan yazıldı (`python/speech.py`, `ui/src/LiveVoice.tsx`). Yankı, o an söylenen metinle karşılaştırılıp eleniyor. Tek darbe veya tıkırtı yanıtı kesmiyor.
@@ -151,8 +160,8 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 - [x] Zamanlayıcıyı React'ten çıkar ve sohbet işçisinden ayır. İşçi tek istek işliyor ve boşta kapanıyor. Model yüklü olmadan çalışabilsin.
 - [x] Bugünkü kayıp yollarını kapat **[O]**: kapatılmayan hatırlatma sonrakileri durduruyor, taslak metin veya açık panel hatırlatmayı susturuyor, tek seferlik hatırlatma gösterilmeden siliniyor, işlem hatası başarı sayılıyor. `Routines.tsx`
 - [x] Bekliyor, tetiklendi ve görüldü durumları, kaçırılan görev, tekrar deneme ve sonuç kaydı.
-- [ ] Kapatınca tepsiye inme, tepside Çıkış seçeneği, isteğe bağlı Windows ile başlatma. Tepsi şu an yalnızca Hızlı erişim açıkken görünüyor.
-- [ ] "Beni 5 dakika sonra uyar" cümlesiyle hatırlatma oluşturma.
+- [x] Kapatınca tepsiye inme, tepside Çıkış seçeneği, isteğe bağlı Windows ile başlatma.
+- [x] "Beni 5 dakika sonra uyar" cümlesiyle hatırlatma oluşturma.
 - Bitti sayılır: pencere gizli ve model işçisi kapalıyken görev zamanında tetiklenir, uygulama yeniden açıldığında kaçırılan görev görünür.
 
 **11.2 Bildirimler**

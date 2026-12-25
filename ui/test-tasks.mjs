@@ -23,17 +23,20 @@ try{
   const page=await browser.newPage({locale:'tr-TR',viewport:{width:1280,height:820}})
   page.setDefaultTimeout(12000)
   const errors=[],opened=[]
-  let opens='simulated'
+  let opens='simulated',taken=false,chats=0,permissions=0
+  const plain=[]
   page.on('pageerror',e=>errors.push(e))
   send=data=>page.evaluate(data=>window.chrome.webview.dispatchEvent(new MessageEvent('message',{data})),data)
   await page.exposeFunction('post',async data=>{
     if(!data)return
     if(typeof data==='string'&&data.startsWith('tasks:'))return void scheduler.stdin.write(data.slice(6)+'\n')
     const answer=result=>send({rid:data.rid,done:true,result})
+    if(typeof data==='string'){plain.push(data);return answer(data.startsWith('stopKey:')?!taken||data==='stopKey:0:0':data==='boot'?false:true)}
+    if(data.op==='permissions')permissions++
     if(data.op==='permissions')return answer({paused:false,confirm:'direct',root:''})
     if(data.op==='openApp'){opened.push(data.app);return answer({status:opens})}
     if(data.op==='actionTurn')return answer({windows:true,unsaved:true,tokens:0,ms:0,first:0,context:0,actions:data.actions})
-    if(data.op==='chat'){await send({rid:data.rid,text:'Tamam.'});return answer({unsaved:true,tokens:1,ms:1,first:1,context:1})}
+    if(data.op==='chat'){chats++;await send({rid:data.rid,text:'Tamam.'});return answer({unsaved:true,tokens:1,ms:1,first:1,context:1})}
     return answer(data.op==='history'||data.op==='search'?[]:{})
   })
   await page.addInitScript(()=>{
@@ -134,6 +137,79 @@ try{
   assert.equal(await bar.count(),0)
   await page.getByRole('button',{name:/Gizli/}).first().click()
   await bar.filter({hasText:'Gizlide'}).waitFor()
+  await dismiss.click();await bar.waitFor({state:'detached'})
+
+  // From a sentence: no model request, and gone once it has been read.
+  const say=async(text,reply)=>{await box.fill(text);await box.press('Enter');await page.locator('.answer').last().filter({hasText:reply}).waitFor();await box.waitFor()}
+  const asked=chats
+  await say('Su içmemi hatırlat','Ne zaman')
+  await say('2 saniye sonra',/için hatırlatma kurdum: Su iç/)
+  await bar.filter({hasText:'Su iç'}).waitFor()
+  assert.equal(await go.count(),0)
+  await dismiss.click();await bar.waitFor({state:'detached'})
+  await say('Yarın 9\'da su içmemi hatırlat',/yarın 09:00.*Su iç/)
+  await say('Yarın 10\'da su içmemi hatırlat',/yarın 10:00.*Su iç/)
+  await say('Bugün 00:01\'de fişi çekmemi hatırlat','geçmişte')
+  await say('3 gün sonra',/Fişi çek/)
+  await say('Her pazartesi 9\'da çöpü çıkarmamı hatırlat','kurmadım')
+  await say('Yağmur yağarsa haber ver','takip edemem')
+  await say('Hatırlatmalarım neler?',/yarın 09:00 · Su iç \(2\)[\s\S]*yarın 10:00 · Su iç \(3\)[\s\S]*Fişi çek/)
+  assert.equal(await page.locator('.answer').last().locator('li').count(),4)
+  assert.doesNotMatch(await page.locator('.answer').last().innerText(),/\*\*/)
+  await page.getByRole('button',{name:'Görevler',exact:true}).first().click()
+  const saved=page.locator('.chosen').filter({hasText:'Su iç'})
+  assert.equal(await saved.count(),3)
+  assert.equal(await saved.first().getByRole('button',{name:'Başlat'}).count(),0)
+  await page.screenshot({path:'dist/reminders.png'})
+  await page.locator('.deskHead').getByRole('button').click()
+  await page.getByRole('button',{name:/^Gizli/}).first().click()
+  await say('5 dakika sonra beni uyar','Gizli sohbette')
+  assert.equal(chats,asked)
+
+  // Closing into the tray ends the private chat. Opening it warms the model up.
+  await box.fill('gizli taslak')
+  await page.evaluate(()=>window.dispatchEvent(new Event('mergen-hide')))
+  await page.locator('.app:not(.private)').waitFor()
+  assert.equal(await box.inputValue(),'')
+  const before=permissions
+  await page.evaluate(()=>window.dispatchEvent(new Event('mergen-show')))
+  await page.waitForTimeout(200)
+  assert.equal(permissions,before+1)
+
+  // The stop shortcut: a warning while it is taken, and a new one.
+  const settings=()=>page.locator('.profile').click()
+  assert.equal(await page.locator('.notice').count(),0)
+  taken=true
+  await page.reload()
+  await page.locator('.notice').filter({hasText:'Ctrl + Shift + X başka bir programda'}).getByRole('button',{name:'Değiştir'}).click()
+  await page.screenshot({path:'dist/settings.png'})
+  taken=false
+  const keys=page.locator('.keys')
+  await keys.click()
+  await page.keyboard.press('Control+C')
+  assert.equal(await keys.innerText(),'…')
+  await page.keyboard.press('Control+Alt+Q')
+  await keys.filter({hasText:'Ctrl + Alt + Q'}).waitFor()
+  await page.waitForTimeout(200)
+  assert.deepEqual(plain.filter(x=>x.startsWith('stopKey:')).slice(-2),['stopKey:0:0','stopKey:3:81'])
+  await keys.click();await page.keyboard.press('Escape')
+  await keys.filter({hasText:'Ctrl + Alt + Q'}).waitFor()
+  assert.ok(await page.locator('.settings').isVisible())
+  await page.getByRole('switch',{name:/Windows ile başlat/}).click()
+  await page.getByRole('switch',{name:/^Kapatınca tepside/}).click()
+  await page.waitForTimeout(200)
+  assert.ok(plain.includes('bootOn'))
+  assert.equal(plain.findLast(x=>x.startsWith('stay:')),'stay:off:tr')
+  await page.getByRole('button',{name:'Tamam'}).click()
+  assert.equal(await page.locator('.notice').count(),0)
+  let stops=0
+  await page.exposeFunction('stopped',()=>{stops++})
+  await page.evaluate(()=>window.addEventListener('mergen-emergency',()=>window.stopped()))
+  await page.keyboard.press('Control+Shift+X')
+  await page.keyboard.press('Control+Alt+Q')
+  await page.waitForTimeout(200)
+  assert.equal(stops,1)
+  console.log('Sentences, tray and stop shortcut OK')
   assert.deepEqual(errors,[])
   console.log('Reminders OK')
 }finally{

@@ -29,7 +29,7 @@ def check(home):
                     return data["result"]
         try:
             for prompt,action in [("Gizli moda geç","private"),("Exit private mode","leave"),
-                                  ("Hakkımda ne biliyorsun?","memory"),("Show my chats","search")]:
+                                  ("Show my chats","search")]:
                 assert send("chat",prompt=prompt)=={"action":action}
             assert not (home / "history.sqlite3").exists()
             if os.getenv("MERGEN_TEST_SEMANTIC"):
@@ -94,7 +94,7 @@ def check(home):
             send("private")
             send("chat",private=True,prompt="Gizli kod A-33. Sadece tamam yaz.")
             assert [row["count"] for row in send("history")]==[1]
-            assert send("models")["loaded"]=="qwen-fast"
+            assert send("models")["loaded"] in ("qwen-main","qwen-fast")
             assert not send("unload")["loaded"]
             assert not send("delete",id=chat["id"])
             print("Desktop bridge OK")

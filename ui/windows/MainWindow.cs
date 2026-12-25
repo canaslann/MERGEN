@@ -23,7 +23,11 @@ sealed class MainWindow : Form
     StringBuilder incoming;
     bool busy;
     readonly NotifyIcon tray = new NotifyIcon();
+    readonly ToolStripMenuItem openItem = new ToolStripMenuItem(), exitItem = new ToolStripMenuItem();
     bool shortcut, trayWanted;
+    // Closing the window keeps MERGEN in the tray, so reminders still arrive.
+    bool stay = true, leaving, turkish;
+    int reminded;
     Process tasks;
     readonly System.Threading.SemaphoreSlim taskWriting = new System.Threading.SemaphoreSlim(1, 1);
     bool compact, wasMaximized;
@@ -83,9 +87,94 @@ sealed class MainWindow : Form
         return !enable || shortcut;
     }
 
+    // Two modifiers and a letter, digit or function key. 0 gives the keys back
+    // to other programs while the user chooses new ones.
+    bool StopKey(string value)
+    {
+        UnregisterHotKey(Handle, 2);
+        var parts = value.Split(':');
+        int modifiers, key;
+        if (parts.Length != 2 || !Int32.TryParse(parts[0], out modifiers) || !Int32.TryParse(parts[1], out key)) return false;
+        if (modifiers == 0) return true;
+        if (modifiers != 3 && modifiers != 5 && modifiers != 6 && modifiers != 7) return false;
+        if (!(key >= 48 && key <= 57 || key >= 65 && key <= 90 || key >= 112 && key <= 135)) return false;
+        return RegisterHotKey(Handle, 2, 0x4000 | (uint)modifiers, (uint)key);
+    }
+
+    void Quit()
+    {
+        leaving = true;
+        Close();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (e.CloseReason == CloseReason.UserClosing && stay && !leaving)
+        {
+            e.Cancel = true;
+            StepBack();
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    // The reminder process keeps running. The microphone closes and the model
+    // leaves the graphics card after a minute without work.
+    void StepBack()
+    {
+        tray.Visible = true;
+        Hide();
+        Tell("mergen-hide");
+        StopSpeech();
+        idle.Interval = 60000;
+        string note = Path.Combine(Program.Home, "tray-note.txt");
+        try
+        {
+            if (Program.Testing || File.Exists(note)) return;
+            File.WriteAllText(note, "1");
+        }
+        catch (Exception) { return; }
+        tray.ShowBalloonTip(10000, "MERGEN", turkish
+            ? "Arka planda çalışıyorum, hatırlatmaların gelecek. Kapatmak için simgeye sağ tıklayıp Çık’ı seç."
+            : "I keep running so your reminders arrive. Right-click the icon and choose Exit to quit.", ToolTipIcon.Info);
+    }
+
+    void Tell(string name)
+    {
+        try { if (view.CoreWebView2 != null) { var ignored = view.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('" + name + "'))"); } }
+        catch (Exception) { }
+    }
+
+    void Speak(bool tr)
+    {
+        turkish = tr;
+        openItem.Text = tr ? "MERGEN’i aç" : "Open MERGEN";
+        exitItem.Text = tr ? "Çık" : "Exit";
+    }
+
+    // Started by Windows. The page and its browser are loaded when they are first needed.
+    protected override void SetVisibleCore(bool value)
+    {
+        if (value && Program.Background)
+        {
+            Program.Background = false;
+            if (!IsHandleCreated) CreateHandle();
+            base.SetVisibleCore(false);
+            tray.Visible = true;
+            idle.Interval = 60000;
+            WatchTasks();
+            if (Program.Testing) AddTestReminder("first");
+            return;
+        }
+        base.SetVisibleCore(value);
+    }
+
     void RestoreWindow()
     {
+        bool hidden = !Visible;
+        idle.Interval = 900000;
         Show();
+        if (hidden) Tell("mergen-show");
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         view.Focus();
@@ -104,7 +193,7 @@ sealed class MainWindow : Form
         {
             StopWorker();
             StopSpeech();
-            view.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('mergen-emergency'))");
+            Tell("mergen-emergency");
         }
         base.WndProc(ref message);
     }
@@ -152,7 +241,12 @@ sealed class MainWindow : Form
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         tray.Icon = Icon;
         tray.Text = "MERGEN";
-        tray.MouseClick += delegate { RestoreWindow(); };
+        Speak(System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "tr");
+        openItem.Click += delegate { RestoreWindow(); };
+        exitItem.Click += delegate { Quit(); };
+        tray.ContextMenuStrip = new ContextMenuStrip();
+        tray.ContextMenuStrip.Items.AddRange(new ToolStripItem[] { openItem, exitItem });
+        tray.MouseClick += (s, args) => { if (args.Button == MouseButtons.Left) RestoreWindow(); };
         Resize += delegate {
             if (trayWanted && WindowState == FormWindowState.Minimized) Hide();
         };
@@ -194,7 +288,7 @@ sealed class MainWindow : Form
         if (crashes.Count > 3)
         {
             Program.Error(new Exception("WebView2 tekrar tekrar kapandı. / WebView2 keeps closing."));
-            Close();
+            Quit();
             return;
         }
         if (!browser)
@@ -213,13 +307,13 @@ sealed class MainWindow : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        RegisterHotKey(Handle,2,0x4006,(uint)Keys.X);
-        StartView();
+        if (!viewStarted) StartView();
     }
 
-    bool loaderSet;
+    bool loaderSet, viewStarted;
     async void StartView()
     {
+        viewStarted = true;
         try
         {
             // Allowed only once, before anything else in WebView2.
@@ -251,12 +345,14 @@ sealed class MainWindow : Form
             core.NavigationCompleted += delegate { if (!watching) WatchTasks(); };
             if (Program.Testing && Array.IndexOf(Environment.GetCommandLineArgs(), "--recovery") > 0)
                 core.NavigationCompleted += RecoveryTest;
+            else if (Program.Testing && Array.IndexOf(Environment.GetCommandLineArgs(), "--tray") > 0)
+                core.NavigationCompleted += TrayTest;
             else if (Program.Testing) core.NavigationCompleted += SmokeTest;
             core.Navigate(Page);
         }
         catch (Exception error)
         {
-            if (!IsDisposed) { Program.Error(error); Close(); }
+            if (!IsDisposed) { Program.Error(error); Quit(); }
         }
     }
 
@@ -419,7 +515,9 @@ sealed class MainWindow : Form
                     string line = await current.StandardOutput.ReadLineAsync();
                     if (line == null || closing) break;
                     PostTasks(line);
-                    if (line.StartsWith("{\"event\":\"due\"")) Remind(line);
+                    if (!line.StartsWith("{\"event\":\"due\"")) continue;
+                    Remind(line);
+                    if (!viewStarted) StartView();
                 }
             }
             catch (Exception) { }
@@ -482,7 +580,9 @@ sealed class MainWindow : Form
     // The page shows reminders itself. Windows helps when nobody is looking at it.
     void Remind(string line)
     {
-        if (Program.Testing || Visible && WindowState != FormWindowState.Minimized && ActiveForm != null) return;
+        if (Visible && WindowState != FormWindowState.Minimized && ActiveForm != null) return;
+        reminded++;
+        if (Program.Testing) return;
         var fresh = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<DueEvent>(line).fresh;
         if (fresh == null || fresh.Length == 0) return;
         string text = String.Join("\n", fresh);
@@ -559,6 +659,16 @@ sealed class MainWindow : Form
         if (request == "\"trayOn\"" || request == "\"trayOff\"")
         {
             bool ok = QuickAccess(request == "\"trayOn\"");
+            core.PostWebMessageAsJson(ok ? "{\"done\":true,\"result\":true}" : "{\"done\":true,\"result\":false}");
+            return;
+        }
+        if (request.StartsWith("\"stopKey:") || request.StartsWith("\"stay:") || request.StartsWith("\"boot"))
+        {
+            string text = args.TryGetWebMessageAsString();
+            bool ok = true;
+            if (text.StartsWith("stopKey:")) ok = StopKey(text.Substring(8));
+            else if (text.StartsWith("stay:")) { stay = !text.Contains(":off:"); Speak(text.EndsWith(":tr")); }
+            else ok = text == "boot" ? Startup.Enabled() : Startup.Set(text == "bootOn");
             core.PostWebMessageAsJson(ok ? "{\"done\":true,\"result\":true}" : "{\"done\":true,\"result\":false}");
             return;
         }
@@ -735,7 +845,51 @@ sealed class MainWindow : Form
             File.WriteAllText(Path.Combine(Program.Root, "target", "desktop-test.txt"), "Recovered twice " + heading);
         }
         catch (Exception error) { Program.Error(error); }
-        Close();
+        Quit();
+    }
+
+    async void AddTestReminder(string id)
+    {
+        for (int i = 0; i < 100 && tasks == null; i++) await Task.Delay(50);
+        SendTasks("{\"op\":\"remove\",\"id\":\"tray-" + id + "\"}");
+        long due = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds + 700;
+        SendTasks("{\"op\":\"add\",\"task\":{\"id\":\"tray-" + id + "\",\"title\":\"Tray " + id + "\",\"prompt\":\"x\",\"due\":" + due + "}}");
+    }
+
+    async Task Until(string what, Func<Task<bool>> check)
+    {
+        for (int i = 0; i < 100; i++) { if (await check()) return; await Task.Delay(100); }
+        throw new Exception(what);
+    }
+
+    // Started hidden like after a sign-in. The first reminder loads the page, a
+    // closed window keeps working and only Exit ends it.
+    async void TrayTest(object sender, CoreWebView2NavigationCompletedEventArgs args)
+    {
+        try
+        {
+            if (!args.IsSuccess) throw new Exception(args.WebErrorStatus.ToString());
+            var core = view.CoreWebView2;
+            Func<string, Func<Task<bool>>> page = script => async () => await core.ExecuteScriptAsync(script) == "true";
+            if (Visible || reminded != 1) throw new Exception("Not hidden or not reminded: " + reminded);
+            await Until("First reminder is missing", page("!!document.querySelector('.taskDue')?.innerText.includes('Tray first')"));
+            RestoreWindow();
+            if (!Visible) throw new Exception("Window did not open");
+            Close();
+            if (IsDisposed || Visible || !tray.Visible || tasks == null) throw new Exception("Close did not keep the tray");
+            AddTestReminder("second");
+            await Until("Second reminder is missing", page("!!document.querySelector('.taskDue')?.innerText.includes('+1')"));
+            if (reminded != 2) throw new Exception("Second reminder was not announced");
+            // F24 with Ctrl, Alt and Shift: nothing else uses it.
+            if (!StopKey("7:135") || StopKey("2:67") || StopKey("6:27") || !StopKey("0:0")) throw new Exception("Stop key");
+            if (Startup.Enabled() || !Startup.Set(true) || Startup.Set(false)) throw new Exception("Start with Windows");
+            foreach (var id in new[] { "first", "second" }) SendTasks("{\"op\":\"remove\",\"id\":\"tray-" + id + "\"}");
+            await Task.Delay(300);
+            File.WriteAllText(Path.Combine(Program.Root, "target", "desktop-test.txt"), "Tray OK, reminded " + reminded);
+        }
+        catch (Exception error) { Program.Error(error); }
+        Startup.ForgetTest();
+        Quit();
     }
 
     // Exercise the packaged UI and engine in a separate WebView2 profile.
@@ -845,6 +999,6 @@ sealed class MainWindow : Form
             throw new TimeoutException("No model reply");
         }
         catch (Exception error) { Program.Error(error); }
-        finally { Close(); }
+        finally { Quit(); }
     }
 }

@@ -4,7 +4,7 @@ import {plain} from './intent.ts'
 // the current permissions, so the model never has to guess its own features.
 export type Topic='pc'|'music'|'files'|'screen'|'web'|'memory'|'documents'|'voice'|'tasks'|'chat'
 export type State={paused?:boolean,confirm?:string,web?:string,files?:string,microphone?:string,apps?:string,screen?:string,terminal?:string,hermes?:string,root?:string,
-  webMode?:string,private?:boolean,memory?:boolean}
+  webMode?:string,private?:boolean,memory?:boolean,stopKey?:string}
 
 const ask=[
   /\b(?:ne|neler|neleri|hangi (?:isleri|seyleri|islemleri|gorevleri|komutlari)|ne gibi (?:seyler|isler)) (?:(?:seyler|is|isler) )?(?:yap(?:abil(?:iyorsun(?:uz)?|irsin(?:iz)?|ecegini|digini|diklerini)|iyorsun|arsin)|yapmayi biliyorsun)\b/,
@@ -88,7 +88,7 @@ const parts:Record<Topic,Part>={
     ['Dikte ettiğini yazıya çeviririm (Ctrl + Shift + Boşluk), yanıtları sesli okurum.','I write down what you dictate (Ctrl + Shift + Space) and read answers aloud.']]},
   tasks:{title:['Görevler','Tasks'],lines:[
     ['Sık yaptığın işlemleri **Görevler** panelinde adıyla kaydedebilirsin, sonra “Ders görevini çalıştır” demen yeter.','Save steps you repeat under a name in the **Tasks** panel, then just say “Run task Study”.'],
-    ['Aynı panelden tek seferlik veya günlük hatırlatma kurabilirsin. Bunlar ben açıkken çalışır.','The same panel sets one-time or daily reminders. They work while I am open.']]},
+    ['“10 dakika sonra su içmemi hatırlat” veya “her gün saat 9’da ilacımı almamı hatırlat” dersen hatırlatma kurarım. Pencereyi kapatınca tepside bekler, zamanı gelince bildiririm.','Say “Remind me to drink water in 10 minutes” or “Remind me every day at 9am to take my vitamins”. When you close the window I wait in the tray and still notify you.']]},
   chat:{title:['Sohbet ve üretim','Chat and writing'],lines:[
     ['Soru yanıtlarım, kod ve metin yazarım, çeviri yaparım, fikir ve plan çıkarırım.','I answer questions, write code and text, translate, brainstorm and plan.'],
     ['Yanıtları bu bilgisayardaki model üretir. Yanılabilirim, önemli bilgileri kaynağından kontrol et.','Answers come from the model on this computer. I can be wrong, so check important facts.']]}
@@ -96,7 +96,7 @@ const parts:Record<Topic,Part>={
 const order:Topic[]=['pc','music','files','screen','web','memory','documents','voice','tasks','chat']
 
 export function abilities(topic:Topic|'all',state:State,tr:boolean,spoken=false):string{
-  const t=(a:string,b:string)=>tr?a:b,k=tr?0:1
+  const t=(a:string,b:string)=>tr?a:b,k=tr?0:1,stop=state.stopKey||'Ctrl + Shift + X'
   const shut=(id:Topic)=>{
     const {tool}=parts[id]
     if(tool&&tool!=='web'&&state.paused)return t('Araçlar durdurulduğu için şu an kapalı.','Off right now because tools are paused.')
@@ -112,8 +112,8 @@ export function abilities(topic:Topic|'all',state:State,tr:boolean,spoken=false)
       return parts[topic].lines.slice(0,2).map(l=>l[k].replace(/\*\*/g,'')).join(' ')+(off?' '+off:'')
     }
     const off=order.filter(shut).map(id=>parts[id].title[k].toLocaleLowerCase(tr?'tr':'en'))
-    return t('Uygulamaları açıp kapatırım, dosyalarını düzenlerim, sesi ve müziği yönetirim. Ekranındaki pencerelerde tıklayıp yazabilirim. Web’de araştırma yapar, belgelerini okur, seninle ilgili bilgileri hatırlarım. Görevler panelinden hatırlatma da kurabilirsin. Ayrıntısını istersen örneğin “dosyalarla neler yapabiliyorsun?” diye sor.',
-      'I open and close apps, organize your files and control sound and music. I can click and type in your windows. I research on the web, read your documents and remember things about you. You can also set reminders in the Tasks panel. For details, ask for example “what can you do with files?”')+
+    return t('Uygulamaları açıp kapatırım, dosyalarını düzenlerim, sesi ve müziği yönetirim. Ekranındaki pencerelerde tıklayıp yazabilirim. Web’de araştırma yapar, belgelerini okur, seninle ilgili bilgileri hatırlarım. Hatırlatma da kurarım. Ayrıntısını istersen örneğin “dosyalarla neler yapabiliyorsun?” diye sor.',
+      'I open and close apps, organize your files and control sound and music. I can click and type in your windows. I research on the web, read your documents and remember things about you. I also set reminders. For details, ask for example “what can you do with files?”')+
       (off.length?' '+t('Şu an kapalı olanlar: ','Off right now: ')+off.join(', ')+'.':'')
   }
   const section=(id:Topic)=>{
@@ -127,7 +127,7 @@ export function abilities(topic:Topic|'all',state:State,tr:boolean,spoken=false)
   return [t('Bu bilgisayarda çalışan kişisel asistanınım. Şu an yapabildiklerim:','I am your personal assistant on this computer. Here is what I can do right now:'),
     ...order.map(section),
     '### '+t('Nasıl çalışırım','How I work')+'\n- '+way+'\n- '+
-      t('**Ctrl + Shift + X** her şeyi durdurur. **Ctrl + K** ile araçlara ve sohbetlere ulaşırsın.','**Ctrl + Shift + X** stops everything. **Ctrl + K** finds tools and chats.')+
+      t('**'+stop+'** her şeyi durdurur. **Ctrl + K** ile araçlara ve sohbetlere ulaşırsın.','**'+stop+'** stops everything. **Ctrl + K** finds tools and chats.')+
       (state.root?'\n- '+t('Dosya işlemlerim seçtiğin klasörle sınırlı.','My file actions are limited to the folder you chose.'):''),
     '### '+t('Yapmadıklarım','What I do not do')+'\n- '+
       t('Dosyaları kalıcı silmem, yalnızca Geri Dönüşüm Kutusu’nu boşaltmamı istersen onayını alırım. Program kurmam veya kaldırmam.','I do not delete files permanently, except when you confirm emptying the Recycle Bin. I do not install or uninstall programs.')+'\n- '+

@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'python'))
 from compare_documents import compare_documents
 from desktop_media import unpack
+from documents import chunks
 
 
 def compare(*texts, prompt="Compare", semantic=False):
@@ -42,6 +43,39 @@ class Compare(unittest.TestCase):
         self.assertEqual(row["kind"],"related")
         self.assertTrue(row["cells"][0]["multiple"])
         self.assertIsNone(row["cells"][2])
+
+    def test_same_value_written_differently(self):
+        def kind(a, b):
+            return compare("Fiyat: "+a, "Fiyat: "+b)["comparison"]["rows"][0]["kind"]
+        for a,b in [("100 TL","100  TL"),("100 TL","100\u00a0tl"),("100 TL","100TL"),("2 yıl.","2 yıl,"),
+                    ("YILLIK İZİN","yıllık izin"),("5–10 gün","5-10 gün"),("%20","% 20.")]:
+            self.assertEqual(kind(a,b),"same",(a,b))
+        for a,b in [("100 TL","1000 TL"),("100 TL","100 EUR"),("1 5","15"),("1.5","15"),("10²","102"),("-5","5"),("var","yok")]:
+            self.assertEqual(kind(a,b),"different",(a,b))
+
+    def test_summary_joins_equal_values(self):
+        result = compare("Budget: 10 EUR", "Budget: 10  eur",
+                         prompt="Compare these documents. Briefly explain similarities and differences with sources.")
+        self.assertIn("10 EUR [1][2]",result["summary"])
+
+    def test_position_in_the_file_changes_nothing(self):
+        body = "\n".join(f"{name}: {i} numaralı kayıt için geçerli olan ve taraflarca onaylanan uzun değer {i*7} TL"
+                         for i,name in enumerate(["Alfa","Beta","Gama","Delta","Kapı","Pencere","Masa","Sandalye","Lamba","Halı"]))
+        for shift in [1,37,90,205,333]:
+            files = []
+            for text in [body, "x"*shift+"\n"+body]:
+                parts = [list(p) for p in chunks(Path("a.txt"),text.encode())]
+                self.assertGreater(len(parts),2)
+                files.append(dict(name="a.txt",parts=parts))
+            rows = compare_documents(dict(files=files,prompt="Karşılaştır"),unpack,lambda *a:None,lambda *a:None,
+                                     ROOT/"missing-model")["comparison"]["rows"]
+            shared = [r for r in rows if r["title"]]
+            self.assertEqual([r["kind"] for r in shared],["same"]*10,shift)
+            for row in shared:
+                for cell,file in zip(row["cells"],files):
+                    self.assertNotIn("multiple",cell)
+                    self.assertIn(cell["text"],cell["context"])
+                    self.assertIn(cell["text"][:40],file["parts"][cell["part"]-1][1])
 
     def test_limits(self):
         for n in [0,1,5]:

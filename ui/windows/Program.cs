@@ -18,6 +18,8 @@ static class Program
     internal static readonly string Bundle = Path.Combine(Home, "app",
         typeof(Program).Module.ModuleVersionId.ToString("N"));
     internal static bool Testing;
+    // Started by Windows: wait in the tray without a window.
+    internal static bool Background;
 
     [DllImport("user32.dll")]
     static extern bool SetProcessDPIAware();
@@ -85,6 +87,7 @@ static class Program
         bool first;
         single = new Mutex(true, "Local\\" + Profile, out first);
         if (first) return true;
+        if (Background) return false;
         AllowSetForegroundWindow(-1);
         PostMessage(new IntPtr(0xffff), ShowMessage, IntPtr.Zero, IntPtr.Zero);
         // The other copy may just be closing. Then this one takes over.
@@ -96,6 +99,7 @@ static class Program
     static void Main(string[] args)
     {
         Testing = args.Contains("--smoke-test");
+        Background = args.Contains("--tray");
         if (!OnlyCopy()) return;
         SetProcessDPIAware();
         Application.EnableVisualStyles();

@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {AlarmClock,Check,Play,Plus,Trash2,X} from 'lucide-react'
-import {rpc,taskRpc,onTasksDue,actionName,type TaskList} from './chat'
+import {rpc,taskRpc,onTasksDue,actionName,onlyNote,oneTime,type TaskList} from './chat'
 import {fold} from './screenPlan'
 import type {Step} from './intent.ts'
 import {targetOf} from './actions.ts'
@@ -82,6 +82,8 @@ export function Routines({tr,blocked,covered,close,visible,last,run}:Props){
   useEffect(()=>{
     let open=true
     const off=onTasksDue(show)
+    const added=(e:Event)=>show((e as CustomEvent<TaskList>).detail)
+    window.addEventListener('mergen-tasks',added)
     const start=(tries:number)=>void load().then(list=>{
       if(!open)return
       show(list)
@@ -92,7 +94,7 @@ export function Routines({tr,blocked,covered,close,visible,last,run}:Props){
       if(tries<5)setTimeout(()=>{if(open)start(tries+1)},2000*(tries+1))
     })
     start(0)
-    return ()=>{open=false;off()}
+    return ()=>{open=false;off();window.removeEventListener('mergen-tasks',added)}
   },[])
   async function change(request:object){
     try{show(await taskRpc(request));return true}
@@ -145,15 +147,15 @@ export function Routines({tr,blocked,covered,close,visible,last,run}:Props){
     Date.now()-first.due.due>120000?new Date(first.due.due).toLocaleString(tr?'tr-TR':'en-US',{dateStyle:'short',timeStyle:'short'}):'')
   const bar=!covered&&(first||trouble)?<div className={visible?'taskDue inPanel':'taskDue'} role="status"><AlarmClock/>
     <span>{first?first.row.title:trouble}<small>{first&&[status,trouble&&!first.due.result&&trouble,queue.length>1&&'+'+(queue.length-1)].filter(Boolean).join(' · ')}</small></span>
-    {first&&<button disabled={blocked||active} title={blocked?t('Önce açık işi veya taslağı bitir.','Finish the current reply or draft first.'):undefined} onClick={()=>void execute(first.row,first.due)}><Play/>{t('Başlat','Start')}</button>}
-    <button aria-label={t('Kapat','Dismiss')} disabled={!!first&&active} onClick={()=>{tell('');if(first)void change({op:'seen',firing:first.due.id,result:'dismissed'})}}><X/></button></div>:null
+    {first&&!onlyNote(first.row.id)&&<button disabled={blocked||active} title={blocked?t('Önce açık işi veya taslağı bitir.','Finish the current reply or draft first.'):undefined} onClick={()=>void execute(first.row,first.due)}><Play/>{t('Başlat','Start')}</button>}
+    <button aria-label={t('Kapat','Dismiss')} disabled={!!first&&active} onClick={()=>{tell('');if(first)void change(oneTime(first.row.id)?{op:'remove',id:first.row.id}:{op:'seen',firing:first.due.id,result:'dismissed'})}}><X/></button></div>:null
   if(!visible)return bar
   return <section className="desk">
     <div className="deskHead"><AlarmClock/><b>{t('Görevler','Tasks')}</b><button onClick={close} aria-label={t('Kapat','Close')}><X/></button></div>
     <div className="deskBody">
       {bar}
       {offline&&<small role="alert">{t('Zamanlayıcıya ulaşılamıyor. Hatırlatmalar şu an çalışmıyor.','The scheduler is unavailable. Reminders are not running.')}</small>}
-      <small>{t('Bu cihazda saklanır. Zamanlama MERGEN açıkken çalışır.','Saved locally. Scheduling runs while MERGEN is open.')}</small>
+      <small>{t('Bu cihazda saklanır, MERGEN tepside beklerken de çalışır. Sohbete “10 dakika sonra su içmemi hatırlat” da yazabilirsin.','Saved locally. Also runs while MERGEN waits in the tray. You can also write “Remind me to drink water in 10 minutes” in a chat.')}</small>
       {candidate&&<button className="suggest" onClick={()=>{type(candidate.prompt);choose(candidate.steps);name(candidate.prompt.slice(0,42));automatic(false)}}><Plus/>{t('Başarılı adımları kullan','Reuse successful steps')}</button>}
       {last&&<button className="suggest" onClick={()=>{type(last);choose(undefined);automatic(false)}}>{t('Son isteği kullan','Use last request')}</button>}
       <form onSubmit={async e=>{
@@ -177,14 +179,14 @@ export function Routines({tr,blocked,covered,close,visible,last,run}:Props){
       </form>
       <small role="status">{note}</small>
       {rows.map(row=><div key={row.id} className="chosen">
-        <b>{row.title}</b><p>{row.prompt}</p>
+        <b>{row.title}</b>{!onlyNote(row.id)&&<p>{row.prompt}</p>}
         {runnable(row)&&row.steps?.map((s,i)=><small key={i}>{i+1}. {actionName(s.op,tr)} · {targetOf(s,tr)}</small>)}
-        <small>{tr?'“'+row.title+' görevini çalıştır”':'“Run task '+row.title+'”'}</small>
+        {!onlyNote(row.id)&&<small>{tr?'“'+row.title+' görevini çalıştır”':'“Run task '+row.title+'”'}</small>}
         {row.last==='failed'&&<small>{t('Son çalıştırma tamamlanamadı','The last run did not finish')}</small>}
         {!runnable(row)&&<small>{t('Adımlar geçersiz, çalıştırılamaz','Invalid steps, cannot run')}</small>}
         {row.auto&&row.due&&<small>{t('Otomatik başlatma açık','Auto-start on')}</small>}
         {row.due&&<small>{new Date(row.due).toLocaleString(tr?'tr-TR':'en-US')} {row.daily?'↻':''}</small>}
-        <div className="duo"><button disabled={blocked} onClick={()=>void execute(row)}><Play/>{t('Başlat','Run')}</button>
+        <div className="duo">{!onlyNote(row.id)&&<button disabled={blocked} onClick={()=>void execute(row)}><Play/>{t('Başlat','Run')}</button>}
         <button onClick={()=>void change({op:'remove',id:row.id})} aria-label={t('Görevi kaldır','Remove task')}><Trash2/></button></div>
       </div>)}
     </div>

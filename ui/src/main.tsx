@@ -27,6 +27,7 @@ import {LiveVoice,type Phase} from './LiveVoice'
 import {ScreenDesk} from './ScreenDesk'
 import {Routines,namedTask} from './Routines'
 import {plan,type Step} from './intent'
+import {pressed,isStopKey,keyName,standard,type Keys} from './shortcut'
 
 const icons = [Lightbulb, CodeXml, PenLine, Languages, TextAlignStart, ListChecks]
 const locales = ['tr','en'] as const
@@ -35,7 +36,7 @@ const mobile = matchMedia('(max-width: 760px)')
 type Panel = Page | 'disk' | 'projects' | 'permissions' | 'settings' | 'search' | 'library' | 'model' | 'confirm'
 const themes=[['black','Siyah','Black'],['graphite','Grafit','Graphite'],['petrol','Petrol','Petrol'],['day','Gündüz','Day']] as const
 type Theme=typeof themes[number][0]
-type Preferences = {theme?:Theme,web?:WebMode,language:Language, mic?:string, name:string,tray?:boolean}
+type Preferences = {theme?:Theme,web?:WebMode,language:Language, mic?:string, name:string,tray?:boolean,stay?:boolean,stopKey?:Keys}
 const defaults: Preferences = {language:navigator.language.startsWith('tr') ? 'tr':'en', name:'Can'}
 
 function read<T,>(key:string, fallback:T):T {
@@ -80,6 +81,20 @@ function App() {
     if(!desktop)return
     rpc<boolean>(prefs.tray?'trayOn':'trayOff').then(ok=>setHotkeyError(!ok)).catch(()=>setHotkeyError(true))
   },[prefs.tray])
+  // Closing the window leaves MERGEN in the tray, unless this is switched off.
+  useEffect(()=>{if(desktop)void rpc('stay:'+(prefs.stay===false?'off':'on')+':'+language).catch(()=>{})},[prefs.stay,language])
+  const [boot,setBoot]=useState(false)
+  // The stop shortcut works in every program. While a new one is being chosen
+  // the old one is released. Another program may already own the keys.
+  const [choosing,choose]=useState(false)
+  const [stopTaken,setStopTaken]=useState(false)
+  const stopKeys=keyName(prefs.stopKey||standard)
+  useEffect(()=>{
+    if(!desktop)return
+    let current=true
+    rpc<boolean>('stopKey:'+(choosing?[0,0]:prefs.stopKey||standard).join(':')).then(ok=>{if(current&&!choosing)setStopTaken(!ok)}).catch(()=>{if(current)setStopTaken(true)})
+    return ()=>{current=false}
+  },[prefs.stopKey?.join(),choosing])
   const [saved,setSaved]=useState<Chat[]>([])
   const [found,setFound]=useState<number[]>([])
   const [chats,setChats] = useState(() => read<Chat[]>(historyKey,[]))
@@ -249,7 +264,7 @@ function App() {
   useEffect(()=>{
     const resize = () => setSide(!mobile.matches)
     function shortcut(event:KeyboardEvent) {
-      if(event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='x'&&desktop){
+      if(desktop&&isStopKey(event)){
         event.preventDefault()
         window.dispatchEvent(new Event('mergen-emergency'))
         return
@@ -282,6 +297,24 @@ function App() {
       window.removeEventListener('storage',sync)
     }
   },[])
+  // The window was closed into the tray. Nothing may keep listening, and a
+  // private chat must not wait there for whoever opens the window next.
+  useEffect(()=>{
+    if(!desktop)return
+    const hide=()=>{
+      window.dispatchEvent(new Event('mergen-stop'))
+      setPanel(undefined);choose(false)
+      if(!secret)return
+      controller.current?.abort()
+      setTimeout(()=>select(),50)
+    }
+    // Load the model while the user is still reading.
+    const show=()=>void rpc({op:'permissions'}).catch(()=>{})
+    window.addEventListener('mergen-hide',hide)
+    window.addEventListener('mergen-show',show)
+    return ()=>{window.removeEventListener('mergen-hide',hide);window.removeEventListener('mergen-show',show)}
+  })
+  useEffect(()=>{if(desktop&&panel==='settings')void rpc<boolean>('boot').then(setBoot).catch(()=>{});else choose(false)},[panel])
   useLayoutEffect(()=>{
     if (panel) {
       modal.current?.showModal()
@@ -621,12 +654,13 @@ function App() {
         </div>}
         <button className="icon" aria-pressed={secret} disabled={!!pending} title={secret?t.leave:t.private} aria-label={secret?t.leave:t.private} onClick={()=>select(blank(),!secret)}><LockKeyhole/></button>
         {desktop&&<button className="icon" disabled={!!pending} title={tr?'Küçük pencere':'Compact window'} aria-label={tr?'Pencere boyutunu değiştir':'Toggle compact window'} onClick={()=>void rpc('compact')}><PictureInPicture2/></button>}
-        {desktop&&<button className={'icon emergency'+(halted?' halted':'')} aria-label={halted?(tr?'Araçlar durduruldu':'Tools paused'):(tr?'Tüm araçları durdur':'Stop all tools')} title={halted?(tr?'Araçlar durduruldu. Yeniden açmak için tıkla.':'Tools paused. Click to turn them back on.'):(tr?'Her şeyi durdur (Ctrl+Shift+X)':'Stop everything (Ctrl+Shift+X)')} onClick={()=>halted?void resumeTools():window.dispatchEvent(new Event('mergen-emergency'))}><OctagonX/></button>}
+        {desktop&&<button className={'icon emergency'+(halted?' halted':'')} aria-label={halted?(tr?'Araçlar durduruldu':'Tools paused'):(tr?'Tüm araçları durdur':'Stop all tools')} title={halted?(tr?'Araçlar durduruldu. Yeniden açmak için tıkla.':'Tools paused. Click to turn them back on.'):(tr?'Her şeyi durdur ('+stopKeys+')':'Stop everything ('+stopKeys+')')} onClick={()=>halted?void resumeTools():window.dispatchEvent(new Event('mergen-emergency'))}><OctagonX/></button>}
       </header>
       <div className={'workspace'+(started?' live':'')+(liveVoice?' calling':'')}>
         <Core pulse={pulse} activity={waveActivity}/>
         {(liveVoice||!started&&!hasFiles)&&<div className="coreSpot"/>}
         {halted&&<div className="notice"><OctagonX/>{tr?'Araçlar kapalı. Bilgisayarında işlem yapamam.':'Tools are off. I cannot act on this computer.'}<button onClick={()=>void resumeTools()}>{tr?'Araçları aç':'Turn tools on'}</button></div>}
+        {desktop&&stopTaken&&!halted&&<div className="notice" role="status"><OctagonX/>{tr?stopKeys+' başka bir programda. Acil durdurma yalnızca bu pencere öndeyken çalışır.':'Another program uses '+stopKeys+'. The emergency stop only works while this window is active.'}<button onClick={()=>open('settings')}>{tr?'Değiştir':'Change'}</button></div>}
         {!started ? <div className="welcome">
           <h1>{secret?t.private:homeProject&&projectItems.length?projectItems[0].name:greeting+(name.trim()?', '+name.trim():'')}</h1>
           <p>{secret?t.privateInfo:homeProject&&projectItems.length>0?projectItems[0].context||(tr?'Bu sohbet projeye kaydedilecek.':'This chat will be saved to your project.'):
@@ -789,6 +823,22 @@ function App() {
             <span>{tr?'Hızlı erişim':'Quick access'}<small>{tr?'Küçültünce tepside bekler. Ctrl + Alt + M ile açılır.':'Waits in the tray when minimized. Ctrl + Alt + M opens it.'}{hotkeyError&&' '+(tr?'Kısayol kullanılamıyor.':'Shortcut unavailable.')}</small></span>
             <input type="checkbox" role="switch" checked={!!prefs.tray} onChange={e=>update({tray:e.target.checked})}/>
           </label>}
+          {desktop&&<label className="setting">
+            <span>{tr?'Kapatınca tepside bekle':'Stay in the tray when closed'}<small>{prefs.stay===false?(tr?'Pencereyi kapatınca MERGEN kapanır, hatırlatmalar gelmez.':'Closing the window ends MERGEN and its reminders.'):(tr?'Hatırlatmalar gelmeye devam eder. Çıkmak için tepsideki simgeye sağ tıkla.':'Reminders keep arriving. Right-click the tray icon to exit.')}</small></span>
+            <input type="checkbox" role="switch" checked={prefs.stay!==false} onChange={e=>update({stay:e.target.checked})}/>
+          </label>}
+          {desktop&&<label className="setting">
+            <span>{tr?'Windows ile başlat':'Start with Windows'}<small>{tr?'Oturum açınca pencere açmadan tepside bekler.':'Waits in the tray after sign-in, without a window.'}</small></span>
+            <input type="checkbox" role="switch" checked={boot} onChange={e=>void rpc<boolean>(e.target.checked?'bootOn':'bootOff').then(setBoot).catch(()=>{})}/>
+          </label>}
+          {desktop&&<div className="setting"><span>{tr?'Acil durdurma kısayolu':'Emergency stop shortcut'}<small role="status">{choosing?(tr?'Yeni tuşlara bas: Ctrl, Alt, Shift’ten ikisi ve bir harf, rakam veya F tuşu. Vazgeçmek için Esc.':'Press the new keys: two of Ctrl, Alt, Shift and a letter, digit or F key. Esc cancels.'):stopTaken?(tr?'Bu kısayolu başka bir program kullanıyor.':'Another program uses this shortcut.'):(tr?'Her programda çalışır ve o programın aynı kısayolunun yerine geçer.':'Works in every program and replaces the same shortcut there.')}</small></span>
+            <button className="keys" aria-pressed={choosing} onClick={()=>choose(!choosing)} onBlur={()=>choose(false)} onKeyDown={e=>{
+              if(!choosing||e.key==='Tab')return
+              e.preventDefault();e.stopPropagation()
+              const keys=pressed(e.nativeEvent)
+              if(keys)update({stopKey:keys})
+              if(keys||e.key==='Escape')choose(false)
+            }}>{choosing?'…':stopKeys}</button></div>}
           {desktop&&<MicSettings id={prefs.mic||''} lang={language} choose={mic=>update({mic})}/>}
           {desktop&&<details><summary>{tr?'Gizlilik ve web':'Privacy and web'}</summary><p>{u.privacy}</p>
             <p>{tr?'Web araması yalnızca mevcut soruyu DuckDuckGo, Bing, Wikipedia veya Google Haberler’e gönderebilir. Kur, hava ve sürüm soruları Merkez Bankası, Frankfurter, Open-Meteo ve endoflife.date’ten yanıtlanır. Kaynak sitelerine doğrudan bağlanır. Gizli sohbetlerde ve ekli sorularda kapalıdır.':'Web search can send your current question to DuckDuckGo, Bing, Wikipedia or Google News. Rates, weather and versions come from the Turkish central bank, Frankfurter, Open-Meteo and endoflife.date. It connects directly to source sites. Private chats and attached files stay offline.'}</p></details>}

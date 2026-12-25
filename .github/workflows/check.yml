@@ -43,6 +43,8 @@ jobs:
           npm.cmd --prefix ui run build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node ui/test-intent.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node ui/test-reminders.mjs
       - name: Package MERGEN.exe
         run: |
           New-Item -ItemType Directory -Force .tools | Out-Null

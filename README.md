@@ -57,7 +57,7 @@ Use **Screen** to select a visible Windows window. **Show me** highlights a sugg
 
 **Voice chat** listens and speaks Turkish and English on this computer. MERGEN starts talking with the first sentence of its answer. Speak at any time to interrupt it, a cough or its own echo does not. The voice is [Supertonic 3](https://github.com/supertone-inc/supertonic) (OpenRAIL-M), with three male styles under **Settings → Microphone**. Without the local voice, Windows speech is used. A Bluetooth headset drops to phone quality while its microphone is open, so MERGEN prefers another microphone unless you choose one. **Voice guidance** in the screen panel directs the selected window. The chat's web and history settings apply to spoken chat.
 
-Use **Tasks** to save a request or reuse supported successful Windows steps. Name a task Study and say `Run task Study`. Saved requests and steps are stored in plain text in the local WebView2 profile. Avoid saving secrets. Reminders run while the app is open. Only saved app launches support explicit opt-in auto-start. A delay of two minutes or more changes auto-start to a reminder.
+Use **Tasks** to save a request or reuse supported successful Windows steps. Name a task Study and say `Run task Study`. Saved requests and steps are stored in plain text in the local WebView2 profile. Avoid saving secrets. Write `Remind me to drink water in 10 minutes` or `Remind me every day at 9am to take my vitamins` in a chat to set a reminder. Closing the window leaves MERGEN in the tray, where reminders keep arriving. Right-click the icon to exit, or turn this off in Settings. **Start with Windows** is optional. Only saved app launches support explicit opt-in auto-start. A delay of two minutes or more changes auto-start to a reminder.
 
 ## Tool permissions
 
@@ -75,7 +75,7 @@ Launch requests use Windows AppsFolder, registered paths, local shortcuts and co
 
 An explicit desktop location uses the Windows desktop directory and respects any configured folder boundary. Documents, Downloads, Pictures, Music and Videos work the same way. If you chose a folder limit, it applies. File contents, directory listings and terminal results are excluded from chat history.
 
-Press **Ctrl+Shift+X** or the stop button to end active work and recording. The pause survives restarts and permission resets. Select **Turn tools on** to resume. Resetting permissions clears the folder limit. Activity history shows the last 20 of up to 100 local records without prompts, file paths or clipboard contents. Private chats skip this log.
+Press **Ctrl+Shift+X** or the stop button to end active work and recording. The shortcut works in every program and can be changed in Settings. The pause survives restarts and permission resets. Select **Turn tools on** to resume. Resetting permissions clears the folder limit. Activity history shows the last 20 of up to 100 local records without prompts, file paths or clipboard contents. Private chats skip this log.
 
 ## Windows file manager
 
