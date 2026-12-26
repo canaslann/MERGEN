@@ -26,7 +26,7 @@ WEB = [
 def main(web_only=False):
     failed = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, subprocess.Popen(
-            [ROOT / "target/release/examples/desktop_worker.exe"], cwd=ROOT, env=chat_env(home),
+            [ROOT / "target/release/desktop_worker.exe"], cwd=ROOT, env=chat_env(home),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf8") as worker:
         def write(data):
             print(json.dumps(data, ensure_ascii=False), file=worker.stdin, flush=True)

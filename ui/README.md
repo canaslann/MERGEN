@@ -163,7 +163,7 @@ engine session before running live tests.
 
     # Only for workspaces with the project-local MSVC toolchain
     if (Test-Path .tools\rust-msvc) { . .\scripts\Activate.ps1 }
-    cargo build --release --offline --locked -p mergen-cli --example desktop_worker
+    cargo build --release --offline --locked -p mergen-cli --bin desktop_worker
     npm.cmd --prefix ui ci
     npm.cmd --prefix ui run build
     python ui/windows/build.py
@@ -227,7 +227,7 @@ Build the Rust desktop worker and UI, then run `python ui/windows/build.py` from
 
 - `python python/check_assistant.py` checks a disposable WinForms target, expired screen content, confirmation, rejection and pause.
 - In `ui`, `node test-assistant.mjs` drives the desktop protocol with Chrome, a temporary profile, a simulated app launcher and a real Windows helper. Add `--model` to exercise control choice, visual inference and chat. The app launcher stays simulated.
-- `node test-screen.mjs` gives the installed model a goal in a real File Explorer window on a temporary folder. `node test-tasks.mjs` checks reminders, the tray and the stop shortcut without a model. `node test-reminders.mjs` checks the sentences in `tests/reminders.txt`. `MERGEN.exe --smoke-test --tray` starts the packaged app hidden and checks that reminders still arrive. `python python/check_screen.py` measures control and step choice.
+- `node test-screen.mjs` gives the installed model a goal in a real File Explorer window on a temporary folder. `node test-tasks.mjs` checks reminders, notices, quiet hours, the tray and the stop shortcut without a model. `node test-reminders.mjs` checks the sentences in `tests/reminders.txt`. `MERGEN.exe --smoke-test --tray` starts the packaged app hidden and checks that reminders still arrive. `python python/check_screen.py` measures control and step choice.
 - `node test-desktop.mjs` checks the rest of the desktop UI. Run `MERGEN.exe --smoke-test` from the root for the packaged WebView2 check. Add `--recovery` to crash the page and the browser process on purpose.
 
 Window operations rely on Windows UI Automation and PrintWindow. Protected or minimized windows, elevated processes, and applications with custom rendering can provide incomplete controls or images. A successful invoke does not establish the semantic outcome of a click. The assistant refreshes the window and flags uncertain outcomes for review.

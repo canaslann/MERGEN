@@ -1,6 +1,26 @@
 # MERGEN geliştirme sırası ve yapılacaklar
 
-**Sıradaki iş: 25 Aralık sürümünün kullanıcı tarafından denenmesi (Windows bildirimi, tepsi, ekran hedefi), ardından Paket 3 ve 4'ün kalanı (3.8, 4.7) ve 11.2 bildirimler.** Ana sırada 1–10 bitti, 11. aşama (mobil erişim ve bildirimler) başladı, 11.1 kodu tamam. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
+**Sıradaki iş: 11.3 telefondan erişim. Önce kullanıcının iki kararı gerekiyor (aşağıda "Karar bekleyenler"): telefon bağlantısı ve sohbet geçmişinin yedeği ile şifrelenmesi.** Ana sırada 1–10 bitti, 11. aşamada (mobil erişim ve bildirimler) 11.1 ve 11.2 kodu tamam. 8–10 için yerel Windows sürümü hazır, ekran ve ses kapsamı aşağıdaki testlerle sınırlı.
+
+### 26 Aralık 2026 — Bildirimler, sessiz saatler ve hızlı belge soruları
+
+- Kullanıcı Windows bildirimini gerçekte denedi, çalışıyor. Windows ile başlatma, ekran hedefi ve kendi sesiyle deneme için ayrıca sonuç bildirmedi.
+- **3.8:** `desktop_worker` artık `crates/mergen-cli` içinde ayrı bir program (`src/desktop_worker.rs`, `src/desktop/`). Yeri `target/release/desktop_worker.exe`, derleme `--bin desktop_worker`.
+- **4.7:** Belge soruları tek bir açık yardımcı kullanıyor, anlam modeli her soruda yeniden yüklenmiyor (`media.rs` `Helper`, `desktop_media.py` `serve`). Yardımcı yaklaşık 430 MB RAM tutuyor, 5 dakika boşta kalınca kapanıyor. Durdurunca kapanır, sonraki soru onu yeniden açar. Yeni ekler ve web ayrı süreçte okunmaya devam ediyor.
+- Gerçek modelle ölçüldü, aynı kayıtlı belgeye art arda sorular: ilk sözcük 1,7–1,8 saniyeden 0,26 saniyeye indi. İlk soru 3,5'ten 1,7 saniyeye. Sekiz yanıtın sekizi doğru, birer deneme.
+- **11.2:** Pencere önde değilken hatırlatma, biten belge analizi, 15 saniyeden uzun yanıt ve onay bekleyen işlem Windows bildirimi gönderir (`announce`, `MainWindow.cs` `Announce`). Bildirimde sorunun metni yazmaz, hatırlatmada adı yazar. Gizli sohbet bildirim göndermez.
+- **Sessiz saatler:** Ayarlarda, varsayılan kapalı. Bildirimler bekler ve bitince birlikte gelir, onay istekleri bekletilmez. Hatırlatma bu saatlere kurulursa yanıtta söylenir. MERGEN bu sırada kapatılırsa bekleyen bildirim gelmez, hatırlatma uygulamada görünmeye devam eder.
+- `check_full_document.py` eskimişti (dizin adımını beklemiyordu, dünkü sürümde de başarısızdı), düzeltildi.
+- Doğrulama: fmt, clippy, 144 Rust testi (2 atlandı), 101 Python testi (6'sı atlandı), tsc, `test-intent`, `test-reminders`, `test-actions`, `test`, `test-tasks`, `test-voice`, `test-assistant`, `test-screen`, `test-desktop` (`--compare` ve `--analysis`), `check_tasks`, `check_permissions`, `check_desktop`, `check_full_document`, paketli testler (`--smoke-test`, `--tray`, `--recovery`) geçti. **Çalıştırılmayan:** `check_speech`, ses kodu değişmedi. Analiz ve onay bildirimi gerçek Windows bildirimi olarak görülmedi, aynı yolu kullanıyor.
+
+### 26 Aralık 2026 — Gerçek sohbetteki yanlış yanıtlar
+
+- **Dosya Gezgini:** Pencere kapandığı hâlde "hâlâ açık" deniyordu, çünkü Windows'un başlıksız ve görünmez bir Gezgin penceresi sayılıyordu (`DesktopApps.cs` `UserWindow`). Gerçek pencereyle denendi: eski kod 6,9 saniye sonra yanlış sonuç verdi, yeni kod 0,8 saniyede "kapandı" dedi.
+- **"Tekrar dan dene"** ve benzerleri son işlemi tekrarlar. **"Hayır kapattın, çalıştı"** başarısız sayılan son açma veya kapatmayı düzeltme olarak kabul edilir (`intent.ts` `settled`).
+- **Terminal:** Terminale yazma isteği hemen ve nedeniyle reddedilir (metin komut olarak çalışabilir). Karar değişirse yer: `SystemActions.cs` `Consoles`.
+- **Yeteneklerini inkâr:** Model eski ret yanıtlarını tekrarlayıp "bilgisayarına erişemem" diyordu. Bu cümleler gerçek yeteneklerle değiştirilir, eskileri modele gönderilmez (`action_claims.rs` `denies`, yalnızca masaüstü uygulaması). Aynı sohbetin kopyasında 15 yanıtta 12 inkârdan 0'a indi. Yanıtlar yine de her zaman isabetli değil, örneğin "neden kapatamadın" sorusuna bazen kapattığını söylüyor.
+- "Süpersin, şimdi Spotify'ı aç" cümlesinde övgü artık uygulama adı sanılmıyor.
+- `CheckApps.cs` "stillOpen/direct" adımı düzeldi, test penceresi kontrolle aynı anda kapanıyordu.
 
 ### 25 Aralık 2026 — Karşılaştırma, kısayol, tepsi ve cümleyle hatırlatma
 
@@ -125,7 +145,7 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 - [x] 3.5 **[O]** Ctrl+Shift+X her uygulamadan alınıyor. VS Code'da Uzantılar yerine MERGEN'i durdurur. Kısayolu ayarlanabilir yap, kayıt başarısızsa bildir. `MainWindow.cs`
 - [x] 3.6 **[O]** WebView2 çökmesi ele alınmıyor (`ProcessFailed`). **[?]** F5 ile yenileme gizli sohbeti düşürebilir. `MainWindow.cs`
 - [x] 3.7 **[O]** Anlamsal arama işçisinin komut satırı 30.370 karakter, Windows sınırı 32.767. Kaynağı stdin ile gönder. `recall.rs`
-- [ ] 3.8 `desktop_worker` programını `examples/` altından asıl bir binary hedefine taşı. `build.py`, testler ve README yollarını güncelle.
+- [x] 3.8 `desktop_worker` programını `examples/` altından asıl bir binary hedefine taşı. `build.py`, testler ve README yollarını güncelle.
 - Bitti sayılır: iptalden sonraki yanıt model yüklenmeden başlar, geç yanıt atılır, 20 ardışık iptalde sohbet karışmaz.
 
 **Paket 4 — Belgeler ve ses**
@@ -143,7 +163,7 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
   - Dikte artık konuşurken yazıyor, durdurunca 0,14 saniyede bitiyor, 10 dakikaya kadar sürüyor.
   - Bluetooth kulaklık varsayılansa ve başka mikrofon varsa o mikrofon kullanılıyor, kulaklığın sesi bozulmuyor.
   - Kalan: kullanıcının kendi sesi ve mikrofonuyla deneme.
-- [ ] 4.7 **[O]** (Dikte ve ses bitti: ayrı ses işçisi 5 dakika boşta kalınca kapanıyor. Belge soruları kaldı.) Her belge sorusu ve dikte modeli baştan yüklüyor. Boşta kapanan tek bir medya işçisi kullan. `desktop/media.rs`
+- [x] 4.7 **[O]** (Ses ve belge için ayrı birer yardımcı var, ikisi de 5 dakika boşta kalınca kapanıyor.) Her belge sorusu ve dikte modeli baştan yüklüyor. Boşta kapanan tek bir medya işçisi kullan. `desktop/media.rs`
 - [ ] Fiziksel mikrofon, hoparlör yankısı ve gerçek ağda AFAD doğrulaması.
 
 **Paket 5 — Kurulum ve otomatik test**
@@ -165,8 +185,8 @@ Karar (22 Aralık 2026): sistem tamamen yerel çalışır, bulut modeli eklenmey
 - Bitti sayılır: pencere gizli ve model işçisi kapalıyken görev zamanında tetiklenir, uygulama yeniden açıldığında kaçırılan görev görünür.
 
 **11.2 Bildirimler**
-- [ ] Önce Windows bildirimi. Görev zamanı, uzun analiz bitişi ve onay bekleyen işlem.
-- [ ] Sessiz saatler ve gizli sohbetten bildirim üretmeme.
+- [x] Önce Windows bildirimi. Görev zamanı, uzun analiz bitişi ve onay bekleyen işlem.
+- [x] Sessiz saatler ve gizli sohbetten bildirim üretmeme.
 
 **11.3 Telefondan erişim**
 - [ ] Uzak kanal için ayrı ve dar bir işlem listesi. `setPermission`, ekran, terminal ve dosya yazma kapalı başlar. Mevcut işçi borudan gelen her isteği yerel arayüz sayar, doğrudan ağa açılmaz.

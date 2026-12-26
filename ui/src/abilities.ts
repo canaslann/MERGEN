@@ -88,7 +88,8 @@ const parts:Record<Topic,Part>={
     ['Dikte ettiğini yazıya çeviririm (Ctrl + Shift + Boşluk), yanıtları sesli okurum.','I write down what you dictate (Ctrl + Shift + Space) and read answers aloud.']]},
   tasks:{title:['Görevler','Tasks'],lines:[
     ['Sık yaptığın işlemleri **Görevler** panelinde adıyla kaydedebilirsin, sonra “Ders görevini çalıştır” demen yeter.','Save steps you repeat under a name in the **Tasks** panel, then just say “Run task Study”.'],
-    ['“10 dakika sonra su içmemi hatırlat” veya “her gün saat 9’da ilacımı almamı hatırlat” dersen hatırlatma kurarım. Pencereyi kapatınca tepside bekler, zamanı gelince bildiririm.','Say “Remind me to drink water in 10 minutes” or “Remind me every day at 9am to take my vitamins”. When you close the window I wait in the tray and still notify you.']]},
+    ['“10 dakika sonra su içmemi hatırlat” veya “her gün saat 9’da ilacımı almamı hatırlat” dersen hatırlatma kurarım. Pencereyi kapatınca tepside bekler, zamanı gelince bildiririm.','Say “Remind me to drink water in 10 minutes” or “Remind me every day at 9am to take my vitamins”. When you close the window I wait in the tray and still notify you.'],
+    ['Pencere önde değilken uzun bir analiz veya yanıt bitince ve onayın gerekince de Windows bildirimi gönderirim. Ayarlardan sessiz saatler seçebilirsin.','I also send a Windows notification when a long analysis or reply is done or needs your approval while the window is not in front. You can set quiet hours in the settings.']]},
   chat:{title:['Sohbet ve üretim','Chat and writing'],lines:[
     ['Soru yanıtlarım, kod ve metin yazarım, çeviri yaparım, fikir ve plan çıkarırım.','I answer questions, write code and text, translate, brainstorm and plan.'],
     ['Yanıtları bu bilgisayardaki model üretir. Yanılabilirim, önemli bilgileri kaynağından kontrol et.','Answers come from the model on this computer. I can be wrong, so check important facts.']]}

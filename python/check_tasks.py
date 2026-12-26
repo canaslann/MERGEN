@@ -10,7 +10,7 @@ import threading
 import time
 
 root = Path(__file__).resolve().parents[1]
-exe = Path(sys.argv[1] if len(sys.argv) > 1 else root / "target/release/examples/desktop_worker.exe")
+exe = Path(sys.argv[1] if len(sys.argv) > 1 else root / "target/release/desktop_worker.exe")
 
 
 class Scheduler:

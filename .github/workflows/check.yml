@@ -48,7 +48,7 @@ jobs:
       - name: Package MERGEN.exe
         run: |
           New-Item -ItemType Directory -Force .tools | Out-Null
-          cargo build --release --locked -p mergen-cli --example desktop_worker
+          cargo build --release --locked -p mergen-cli --bin desktop_worker
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python ui/windows/build.py
       - uses: actions/upload-artifact@v4

@@ -18,19 +18,15 @@ macro_rules! println { ($($args:tt)*) => { eprintln!($($args)*) }; }
 #[path = "desktop/assistant.rs"]
 mod assistant;
 #[allow(dead_code)]
-#[path = "../src/documents.rs"]
 mod documents;
 #[path = "desktop/media.rs"]
 mod media;
-#[path = "../src/recall.rs"]
 mod recall;
 #[allow(dead_code)]
-#[path = "../src/saved_chats.rs"]
 mod saved_chats;
 #[path = "desktop/screen.rs"]
 mod screen;
 #[allow(dead_code)]
-#[path = "../src/session_input.rs"]
 mod session_input;
 #[path = "desktop/web.rs"]
 mod web;
@@ -132,6 +128,7 @@ fn memories(db: &History) -> Result<Value> {
 
 struct App {
     voice: Option<assistant::Speech>,
+    media: Option<media::Helper>,
     web_cache: Option<(String, Instant, Value)>,
     manager: ModelManager,
     chats: Option<saved_chats::Chats>,
@@ -583,6 +580,7 @@ impl App {
         let runtime = self.runtime.as_ref().unwrap();
         let mut session = runtime.conversation()?;
         session.speak_replies(req["voice"] == true);
+        session.beside_actions();
         let mut context = None;
         let mut before = Value::Null;
         if retain && !private {
@@ -890,6 +888,7 @@ fn main() -> Result<()> {
     let mut gate = Gate::default();
     let mut app = App {
         voice: None,
+        media: None,
         web_cache: None,
         manager: ModelManager::new("data/engine-test"),
         chats: None,

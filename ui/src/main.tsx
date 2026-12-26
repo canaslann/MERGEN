@@ -1,6 +1,6 @@
 import {LocalFiles} from './LocalFiles'
 import {Permissions} from './Permissions'
-import {stopTools,copyText,reviewPlan,actionName,contextOf,undoable} from './chat'
+import {announce,stopTools,copyText,reviewPlan,actionName,contextOf,undoable} from './chat'
 import {targetOf} from './actions'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -28,6 +28,7 @@ import {ScreenDesk} from './ScreenDesk'
 import {Routines,namedTask} from './Routines'
 import {plan,type Step} from './intent'
 import {pressed,isStopKey,keyName,standard,type Keys} from './shortcut'
+import {clock,minutes,usualQuiet,validQuiet,type Quiet} from './quiet'
 
 const icons = [Lightbulb, CodeXml, PenLine, Languages, TextAlignStart, ListChecks]
 const locales = ['tr','en'] as const
@@ -36,7 +37,7 @@ const mobile = matchMedia('(max-width: 760px)')
 type Panel = Page | 'disk' | 'projects' | 'permissions' | 'settings' | 'search' | 'library' | 'model' | 'confirm'
 const themes=[['black','Siyah','Black'],['graphite','Grafit','Graphite'],['petrol','Petrol','Petrol'],['day','Gündüz','Day']] as const
 type Theme=typeof themes[number][0]
-type Preferences = {theme?:Theme,web?:WebMode,language:Language, mic?:string, name:string,tray?:boolean,stay?:boolean,stopKey?:Keys}
+type Preferences = {theme?:Theme,web?:WebMode,language:Language, mic?:string, name:string,tray?:boolean,stay?:boolean,stopKey?:Keys,quiet?:Quiet}
 const defaults: Preferences = {language:navigator.language.startsWith('tr') ? 'tr':'en', name:'Can'}
 
 function read<T,>(key:string, fallback:T):T {
@@ -83,6 +84,9 @@ function App() {
   },[prefs.tray])
   // Closing the window leaves MERGEN in the tray, unless this is switched off.
   useEffect(()=>{if(desktop)void rpc('stay:'+(prefs.stay===false?'off':'on')+':'+language).catch(()=>{})},[prefs.stay,language])
+  // The window keeps these hours for reminders that come before the page is loaded.
+  const quiet=validQuiet(prefs.quiet)?prefs.quiet:undefined
+  useEffect(()=>{if(desktop)void rpc('quiet:'+(quiet||[0,0]).join(':')).catch(()=>{})},[quiet?.join()])
   const [boot,setBoot]=useState(false)
   // The stop shortcut works in every program. While a new one is being chosen
   // the old one is released. Another program may already own the keys.
@@ -434,7 +438,7 @@ function App() {
     controller.current = abort
     setError(undefined)
     setText('')
-    const files=attachments.files
+    const files=attachments.files,began=Date.now()
     const full=!!files.length && !visual&&analysis&&!compare
     setProgress(full||compare?{phase:'scan',percent:0}:undefined)
     setDevice('')
@@ -462,6 +466,10 @@ function App() {
       }
       meta=result
     } catch(e) { cut=e==='canceled';failure=e==='history'?'historyError':e==='permission'||e==='engine'||e==='length'||e==='busy'||e==='invalidFile'||e==='fileQuestion'?e:'network' }
+    const analyzed=full||compare
+    if(!abort.signal.aborted&&!cut&&!secret&&!spoken&&(analyzed||Date.now()-began>15000))
+      announce(failure||!answer?(tr?'Yanıt tamamlanamadı.':'The reply did not finish.'):
+        analyzed?(tr?'Belge analizin hazır.':'Your document analysis is ready.'):(tr?'Yanıtın hazır.':'Your reply is ready.'))
     if (abort.signal.aborted || failure || !answer) {
       if(!spoken)setText(question)
       if (!abort.signal.aborted&&!cut) setError(failure || 'engine')
@@ -831,6 +839,17 @@ function App() {
             <span>{tr?'Windows ile başlat':'Start with Windows'}<small>{tr?'Oturum açınca pencere açmadan tepside bekler.':'Waits in the tray after sign-in, without a window.'}</small></span>
             <input type="checkbox" role="switch" checked={boot} onChange={e=>void rpc<boolean>(e.target.checked?'bootOn':'bootOff').then(setBoot).catch(()=>{})}/>
           </label>}
+          {desktop&&<label className="setting">
+            <span>{tr?'Sessiz saatler':'Quiet hours'}<small>{tr?'Windows bildirimleri ve hatırlatmalar bu saatlerde bekler, bitince birlikte gelir.':'Windows notifications and reminders wait during these hours and arrive together afterwards.'}</small></span>
+            <input type="checkbox" role="switch" checked={!!quiet} onChange={e=>update({quiet:e.target.checked?usualQuiet:undefined})}/>
+          </label>}
+          {desktop&&quiet&&<div className="setting"><span>{tr?'Başlangıç ve bitiş':'From and until'}</span>{[0,1].map(i=>
+            <input key={i} type="time" required aria-label={i?(tr?'Sessiz saat bitişi':'Quiet hours end'):(tr?'Sessiz saat başlangıcı':'Quiet hours start')} value={clock(quiet[i])} onChange={e=>{
+              const next:Quiet=[...quiet],value=minutes(e.target.value)
+              if(value===undefined)return
+              next[i]=value
+              if(validQuiet(next))update({quiet:next})
+            }}/>)}</div>}
           {desktop&&<div className="setting"><span>{tr?'Acil durdurma kısayolu':'Emergency stop shortcut'}<small role="status">{choosing?(tr?'Yeni tuşlara bas: Ctrl, Alt, Shift’ten ikisi ve bir harf, rakam veya F tuşu. Vazgeçmek için Esc.':'Press the new keys: two of Ctrl, Alt, Shift and a letter, digit or F key. Esc cancels.'):stopTaken?(tr?'Bu kısayolu başka bir program kullanıyor.':'Another program uses this shortcut.'):(tr?'Her programda çalışır ve o programın aynı kısayolunun yerine geçer.':'Works in every program and replaces the same shortcut there.')}</small></span>
             <button className="keys" aria-pressed={choosing} onClick={()=>choose(!choosing)} onBlur={()=>choose(false)} onKeyDown={e=>{
               if(!choosing||e.key==='Tab')return

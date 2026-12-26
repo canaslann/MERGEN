@@ -32,7 +32,7 @@ SAID = [
 
 class Worker:
     def __init__(self, home, preload):
-        self.child = subprocess.Popen([ROOT / "target/release/examples" / ("desktop_worker.exe" if os.name == "nt" else "desktop_worker")], cwd=ROOT,
+        self.child = subprocess.Popen([ROOT / "target/release" / ("desktop_worker.exe" if os.name == "nt" else "desktop_worker")], cwd=ROOT,
                                       env=dict(chat_env(home), MERGEN_PRELOAD=preload), stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, text=True, encoding="utf8")
 

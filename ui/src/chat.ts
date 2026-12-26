@@ -4,6 +4,7 @@ import {told,failed,hint,asked,targetOf,placeName,placeOf,quoted,type ActionResu
 import {abilities,asksAbilities,type State} from './abilities.ts'
 import {readReminder,timeName} from './reminders.ts'
 import {keyName} from './shortcut.ts'
+import {clock,isQuiet,quietHours} from './quiet.ts'
 export type {ActionResult} from './actions.ts'
 export type Attachment={vision?:boolean,image?:string,name:string,key:string,size:number,parts?:[number,string][],packed?:string,busy?:boolean,ocr?:number,chart?:boolean,indexed?:boolean,dimensionsOnly?:boolean,partialOcr?:boolean}
 export type Section={start:number,end:number,heading:string,page:number,part:number,text:string,context:string}
@@ -27,6 +28,13 @@ interface Desktop {
 
 const host = (window as Window & {chrome?:{webview?:Desktop}}).chrome?.webview
 export const desktop = !!host && location.origin === 'https://mergen.local'
+
+/** Windows shows this only while nobody is looking at MERGEN. The text may appear
+ * on a locked screen, so it says what happened and never what was asked. A
+ * question expires, so it is not kept for the end of the quiet hours. */
+export function announce(text:string,question=false){
+  if(desktop&&!document.querySelector('.app.private'))host!.postMessage((question?'question:':'notice:')+text)
+}
 
 // WebView2 uses one ordered pipe. Never let a search consume a chat's stream.
 let queue = Promise.resolve()
@@ -130,6 +138,7 @@ export function rpc<T>(request:object|string, signal?:AbortSignal, append?:(text
           const description=document.createElement('p')
           description.style.cssText='overflow-wrap:anywhere;white-space:pre-wrap;max-height:45vh;overflow:auto'
           const kinds:Record<string,string[]>={click:['Tıkla','Click'],point:['İmleci taşı','Point'],clickPoint:['Noktaya tıkla','Click point'],fill:['Alanı değiştir','Replace field'],focus:['Öne getir','Focus'],enter:['Enter’a bas','Press Enter'],up:['Yukarı kaydır','Scroll up'],down:['Aşağı kaydır','Scroll down']}
+          announce((tr?'Onayını bekliyorum: ':'Waiting for your approval: ')+actionName(action,tr),true)
           const summary=action==='screenAct'?String(detail).replace(/\n(\w+)  /,(_,kind)=>'\n'+(kinds[kind]?.[tr?0:1]||kind)+' · '):detail
           description.textContent=actionName(action,tr)+(summary?' · '+summary:'')
           const buttons=document.createElement('div')
@@ -229,8 +238,11 @@ async function remind(reading:NonNullable<ReturnType<typeof readReminder>>,promp
       catch(e){if(e!=='duplicate'||i>50)throw e}
     }
     window.dispatchEvent(new CustomEvent('mergen-tasks',{detail:list}))
+    const day=new Date(due),quiet=quietHours()
+    const held=quiet&&isQuiet(day.getHours()*60+day.getMinutes(),quiet)?
+      t(' Sessiz saatlerine denk geliyor, Windows bildirimi '+clock(quiet[1])+' olunca gelir.',' That is within your quiet hours, so the Windows notification arrives at '+clock(quiet[1])+'.'):''
     return local((daily?t('Tamam, her gün hatırlatacağım. İlki ','OK, I will remind you every day, first '):t('Tamam, ','OK, I will remind you '))+'**'+at+'**'+
-      (daily?'':t(' için hatırlatma kurdum',''))+(title?': '+title:'')+'.')
+      (daily?'':t(' için hatırlatma kurdum',''))+(title?': '+title:'')+'.'+held)
   }catch(e){
     return local(e==='full'?t('En fazla 50 görev kaydedebilirim. Görevler panelinden birini kaldır.','I can keep 50 tasks. Remove one in the Tasks panel.'):
       t('Hatırlatmayı kuramadım. Zamanlayıcıya ulaşamıyorum.','I could not set the reminder. The scheduler is unavailable.'))
@@ -339,6 +351,11 @@ export async function stream(prompt:string,chat:Chat,files:Attachment[],secret:b
     // Questions about earlier actions have one true answer, and it is here.
     if(reading?.recall)return local(recalled(reading.recall,prompt,chat.turns,tr))
     if(reading?.undo)return back()
+    if(reading?.settled){
+      const app=ctx.app||(tr?'uygulama':'the app'),close=reading.settled==='close'
+      return local(tr?'Haklısın, '+app+(close?' kapanmış.':' açılmış.')+' İşlem çalışmış, sonucu yanlış bildirdim.':
+        'You are right, '+app+(close?' did close.':' did open.')+' It worked and I reported it wrong.')
+    }
     if(reading?.offer)return local(asked(reading.offer,tr),{offer:reading.offer})
     if(reading?.steps){
       if(spoken&&reading.steps.some(s=>s.op==='openApp')&&await needsReview()&&!await reviewPlan(prompt,signal,tr))
@@ -703,6 +720,7 @@ async function windowsTurn(steps:Step[],prompt:string,chat:Chat,secret:boolean,s
 
 export function reviewPlan(summary:string,signal:AbortSignal,tr:boolean){
   return new Promise<boolean>(resolve=>{
+    announce(tr?'Onayını bekleyen bir plan var.':'A plan is waiting for your approval.',true)
     const dialog=document.createElement('dialog')
     dialog.className='panel'
     const title=document.createElement('h2')

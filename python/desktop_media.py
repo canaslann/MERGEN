@@ -1,13 +1,14 @@
 """Desktop-only in-memory extraction and passage selection."""
 import base64
 import os
+import threading
 import zlib
 
 if "MERGEN_RECALL_WORKER" not in globals():
     import json, re, sqlite3, sys
     from contextlib import closing
     from pathlib import Path
-    from documents import Encoder, STOP, chunks, normalize, rerank, LIMIT
+    from documents import Encoder, STOP, chunks, normalize, rerank, shared_encoder, LIMIT
 
 
 def read_attachment(req):
@@ -70,7 +71,7 @@ def build_index(doc, root):
     if len(parts) > 1 and os.getenv("MERGEN_RECALL") != "off" and (root / "model_quint8_avx2.onnx").is_file():
         try:
             os.environ["RAYON_NUM_THREADS"] = "1"
-            encoder = Encoder(root)
+            encoder = shared_encoder(root)
             ids = sample_ids(len(parts))
             buffers = []
             for start in range(0, len(ids), 8):
@@ -155,7 +156,7 @@ def passages(req, root=None):
         try:
             os.environ["RAYON_NUM_THREADS"] = "1"
             os.environ["OPENBLAS_NUM_THREADS"] = "1"
-            encoder = Encoder(root)
+            encoder = shared_encoder(root)
         except Exception:
             pass  # Optional dependencies. BM25 remains available offline.
     chosen, extra = [], []
@@ -253,17 +254,40 @@ def media(req, root):
         return scan(req, unpack, report)
     if req["op"] == "index":
         return build_index(req["file"], root / "recall")
-    sys.path.insert(0, str(root / "documents"))
     if req["op"] == "extract":
+        sys.path.insert(0, str(root / "documents"))
         req["_vision"] = not req.get("ocrOnly") and (root / "ollama/vision-model.json").is_file()
         return read_attachment(req)
     return passages(req, root / "recall")
 
 
-if __name__ == "__main__":
-    request = json.load(sys.stdin)
+def reply(req, root):
     try:
-        result = media(request, Path(sys.argv[1]))
+        result = media(req, root)
     except Exception:
         result = {"error":"invalidFile"}
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(result, ensure_ascii=False), flush=True)
+
+
+def serve(root, idle=300):
+    """Answer one request per line. Ends with the input or after idle minutes,
+    because the loaded encoder holds several hundred megabytes."""
+    while True:
+        timer = threading.Timer(idle, os._exit, (0,))
+        timer.daemon = True
+        timer.start()
+        line = sys.stdin.readline()
+        timer.cancel()
+        if not line:
+            return
+        req = json.loads(line)
+        del line
+        reply(req, root)
+        del req
+
+
+if __name__ == "__main__":
+    if sys.argv[2:] == ["--serve"]:
+        serve(Path(sys.argv[1]))
+    else:
+        reply(json.load(sys.stdin), Path(sys.argv[1]))

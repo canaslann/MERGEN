@@ -59,7 +59,7 @@ def listing(window):
 def main():
     right, times = 0, []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, subprocess.Popen(
-            [ROOT / "target/release/examples/desktop_worker.exe"], cwd=ROOT, env=chat_env(home),
+            [ROOT / "target/release/desktop_worker.exe"], cwd=ROOT, env=chat_env(home),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf8") as worker:
         def rpc(op, **args):
             print(json.dumps(dict(op=op, private=True, **args)), file=worker.stdin, flush=True)

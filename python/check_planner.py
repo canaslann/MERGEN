@@ -53,7 +53,7 @@ def main():
             env["MERGEN_" + folder.upper()] = str(path)
             for name in names:
                 (path / name).mkdir() if name.endswith("/") else (path / name).write_text("x")
-        with subprocess.Popen([ROOT / "target/release/examples/desktop_worker.exe"], cwd=ROOT, env=env,
+        with subprocess.Popen([ROOT / "target/release/desktop_worker.exe"], cwd=ROOT, env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf8") as worker:
             for prompt, wanted in CASES:
                 start = time.time()

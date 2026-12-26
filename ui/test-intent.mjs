@@ -84,6 +84,25 @@ for(const [input,context,expected] of [
   ['Klasörün adını Projeler yap',folder,{op:'moveDocument',...dir,to:'Projeler'}],
 ])assert.deepEqual(plan(input,context),[expected],input)
 assert.deepEqual(plan('hepsini kapat',spotify)?.map(s=>s.app),['Spotify','Discord'])
+// Praise before a request is not the name of an app.
+for(const input of ["Süpersin, şimdi spotify'yi açmanı istiyorum.","Aferin, Spotify'ı aç","Great, open Spotify"])
+  assert.deepEqual(plan(input)?.map(s=>[s.op,s.app.toLowerCase()]),[['openApp','spotify']],input)
+// From a real chat: a close that worked was reported as failed.
+const explorer={recent:true,op:'closeApp',app:'Dosya Gezgini',failed:true}
+for(const input of ['tekrar dan dene','tekrardan dene','Tekrar dener misin?','bi daha dene','hadi bir daha dene','yeniden denesene','try it again'])
+  assert.deepEqual(plan(input,explorer),[{op:'closeApp',app:'Dosya Gezgini'}],input)
+for(const input of ['hayır kapattın dostum çalışt','Hayır, kapandı','kapattın işte','oldu','çalıştı aslında','no, it worked','it is closed','You closed it'])
+  assert.equal(read(input,explorer)?.settled,'close',input)
+assert.equal(read('açıldı aslında',{...explorer,op:'openApp'})?.settled,'open')
+for(const input of ['hayır kapanmadı','kapatmadın','olmadı','kapattın mı?','oldu mu','kapandı ama yanlış pencere','neden kapattın','it did not work','it is not closed','kapattın, şimdi Spotify’ı aç','teşekkürler'])
+  assert.equal(read(input,explorer)?.settled,undefined,input)
+assert.equal(read('hayır kapattın dostum',{...explorer,failed:false})?.settled,undefined)
+assert.equal(read('hayır kapattın dostum')?.settled,undefined)
+for(const input of ['wezterne merhaba yazar mısın','Wezterm terminali şuan açık onu görüyorsun o terminele "merhaba" yazmanı istiyorum','terminale ls yaz',"PowerShell'e merhaba yaz",'type hello into the terminal'])
+  assert.equal(read(input)?.reason,'console',input)
+for(const input of ['terminale nasıl yazılır','terminalde çalışan bir script yaz','powershell scripti yaz','terminale veri basan bir kod yaz','write a script for the terminal','Terminal nedir?'])
+  assert.notEqual(read(input)?.reason,'console',input)
+assert.equal(mayAct('Wezterm terminali şuan açık onu görüyorsun o terminele "merhaba" yazmanı istiyorum'),true)
 // Without an earlier action these words have no target.
 for(const [input,reason] of [['Close','close'],['Kapat','close'],['uygulamayı kapat','close'],['onu sil','item'],
   ["Yarın saat 9'da Chrome'u aç",'later'],['5 dakika sonra sesi kapat','later'],["Word'e bir dilekçe yaz",'words']])assert.equal(read(input)?.reason,reason,input)

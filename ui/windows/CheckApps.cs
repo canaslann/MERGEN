@@ -19,7 +19,7 @@ static partial class DesktopApps
         if(mode=="closed"||mode=="stillOpen"||mode=="background")
         {
             using(var f=new Form {Text="MERGEN test "+Process.GetCurrentProcess().Id,ShowInTaskbar=false,Opacity=0})
-            using(var timer=new System.Windows.Forms.Timer {Interval=6000})
+            using(var timer=new System.Windows.Forms.Timer {Interval=9000})
             {
                 bool finish=false;
                 timer.Tick+=delegate{finish=true;f.Close();};
@@ -71,6 +71,10 @@ static partial class DesktopApps
                 }
                 diagnostics.Add(example+" -> "+expected+": "+found+" visible, running="+IsRunning(names));
             }
+            // Explorer always runs. Only its folder windows may count as open, or closing it never succeeds.
+            var explorer=Windows(NameQueries("Windows Explorer").ToArray()).Where(c=>c.Rank>=90).ToList();
+            diagnostics.Add("Explorer folder windows: "+explorer.Count);
+            if(explorer.Any(c=>GetWindowTextLength(c.Window)==0))throw new Exception("A hidden Explorer window counts as open");
             File.WriteAllLines(report,diagnostics);
             // Direct mode also ends an app that only hides in the tray.
             foreach(var scenario in new[]{"closed","stillOpen","background","background/direct","stillOpen/direct","closed/direct"}){

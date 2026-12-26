@@ -4,7 +4,7 @@ import re
 import unicodedata
 
 if "MERGEN_RECALL_WORKER" not in globals():
-    from documents import Encoder, normalize, STOP
+    from documents import normalize, shared_encoder, STOP
 
 
 FIELDS = [
@@ -117,7 +117,7 @@ def similarities(items, root, progress):
         return None
     try:
         import numpy as np
-        encoder = Encoder(root)
+        encoder = shared_encoder(root)
         vectors = []
         for start in range(0,len(items),8):
             progress(57+int(32*start/len(items)))

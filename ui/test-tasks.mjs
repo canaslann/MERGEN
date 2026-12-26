@@ -10,7 +10,7 @@ import {once} from 'node:events'
 import assert from 'node:assert/strict'
 
 const home=mkdtempSync(join(tmpdir(),'mergen-tasks-'))
-const exe=resolve(process.argv[2]||'../target/release/examples/desktop_worker.exe')
+const exe=resolve(process.argv[2]||'../target/release/desktop_worker.exe')
 let browser,scheduler,send=()=>Promise.resolve()
 function start(){
   const child=spawn(exe,['--tasks'],{cwd:resolve('..'),windowsHide:true,env:{...process.env,MERGEN_CHAT_HOME:home},stdio:['pipe','pipe','inherit']})
@@ -24,19 +24,20 @@ try{
   page.setDefaultTimeout(12000)
   const errors=[],opened=[]
   let opens='simulated',taken=false,chats=0,permissions=0
-  const plain=[]
+  const plain=[],notices=[]
   page.on('pageerror',e=>errors.push(e))
   send=data=>page.evaluate(data=>window.chrome.webview.dispatchEvent(new MessageEvent('message',{data})),data)
   await page.exposeFunction('post',async data=>{
     if(!data)return
     if(typeof data==='string'&&data.startsWith('tasks:'))return void scheduler.stdin.write(data.slice(6)+'\n')
+    if(/^(?:notice|question):/.test(data))return void notices.push(data)
     const answer=result=>send({rid:data.rid,done:true,result})
     if(typeof data==='string'){plain.push(data);return answer(data.startsWith('stopKey:')?!taken||data==='stopKey:0:0':data==='boot'?false:true)}
     if(data.op==='permissions')permissions++
     if(data.op==='permissions')return answer({paused:false,confirm:'direct',root:''})
     if(data.op==='openApp'){opened.push(data.app);return answer({status:opens})}
     if(data.op==='actionTurn')return answer({windows:true,unsaved:true,tokens:0,ms:0,first:0,context:0,actions:data.actions})
-    if(data.op==='chat'){chats++;await send({rid:data.rid,text:'Tamam.'});return answer({unsaved:true,tokens:1,ms:1,first:1,context:1})}
+    if(data.op==='chat'){chats++;if(data.prompt==='Uzun soru')await page.clock.fastForward(20000);await send({rid:data.rid,text:'Tamam.'});return answer({unsaved:true,tokens:1,ms:1,first:1,context:1})}
     return answer(data.op==='history'||data.op==='search'?[]:{})
   })
   await page.addInitScript(()=>{
@@ -202,6 +203,36 @@ try{
   assert.equal(plain.findLast(x=>x.startsWith('stay:')),'stay:off:tr')
   await page.getByRole('button',{name:'Tamam'}).click()
   assert.equal(await page.locator('.notice').count(),0)
+  // Quiet hours: off at first, sent to the window, mentioned by new reminders.
+  assert.equal(plain.findLast(x=>x.startsWith('quiet:')),'quiet:0:0')
+  await settings()
+  await page.getByRole('switch',{name:/^Sessiz saatler/}).click()
+  await page.getByLabel('Sessiz saat başlangıcı').fill('22:30')
+  await page.getByLabel('Sessiz saat bitişi').fill('22:30')
+  await page.getByLabel('Sessiz saat bitişi').fill('07:15')
+  await page.waitForTimeout(200)
+  assert.equal(plain.findLast(x=>x.startsWith('quiet:')),'quiet:1350:435')
+  assert.ok(!plain.includes('quiet:1350:1350'))
+  await page.screenshot({path:'dist/quiet.png'})
+  await page.getByRole('button',{name:'Tamam'}).click()
+  await say('Yarın 23\'te ilacımı almamı hatırlat','bildirimi 07:15 olunca')
+  await say('Yarın 21\'de çayı kapatmamı hatırlat',/için hatırlatma kurdum/)
+  assert.doesNotMatch(await page.locator('.answer').last().innerText(),/Sessiz/)
+
+  // Long replies are announced without their content. Short and private ones are not.
+  assert.deepEqual(notices,[])
+  await page.clock.install()
+  await say('Kısa soru','Tamam')
+  assert.deepEqual(notices,[])
+  await say('Uzun soru','Tamam')
+  await page.waitForTimeout(100)
+  assert.deepEqual(notices,['notice:Yanıtın hazır.'])
+  await page.getByRole('button',{name:/^Gizli/}).first().click()
+  await say('Uzun soru','Tamam')
+  await page.waitForTimeout(100)
+  assert.equal(notices.length,1)
+  await page.getByRole('button',{name:/Gizli/}).first().click()
+  console.log('Quiet hours and notices OK')
   let stops=0
   await page.exposeFunction('stopped',()=>{stops++})
   await page.evaluate(()=>window.addEventListener('mergen-emergency',()=>window.stopped()))

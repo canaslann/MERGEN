@@ -4,10 +4,15 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+default-run = "mergen"
 
 [[bin]]
 name = "mergen"
 path = "src/main.rs"
+
+[[bin]]
+name = "desktop_worker"
+path = "src/desktop_worker.rs"
 
 [dependencies]
 mergen-core = { path = "../mergen-core" }

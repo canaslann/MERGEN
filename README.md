@@ -57,7 +57,7 @@ Use **Screen** to select a visible Windows window. **Show me** highlights a sugg
 
 **Voice chat** listens and speaks Turkish and English on this computer. MERGEN starts talking with the first sentence of its answer. Speak at any time to interrupt it, a cough or its own echo does not. The voice is [Supertonic 3](https://github.com/supertone-inc/supertonic) (OpenRAIL-M), with three male styles under **Settings → Microphone**. Without the local voice, Windows speech is used. A Bluetooth headset drops to phone quality while its microphone is open, so MERGEN prefers another microphone unless you choose one. **Voice guidance** in the screen panel directs the selected window. The chat's web and history settings apply to spoken chat.
 
-Use **Tasks** to save a request or reuse supported successful Windows steps. Name a task Study and say `Run task Study`. Saved requests and steps are stored in plain text in the local WebView2 profile. Avoid saving secrets. Write `Remind me to drink water in 10 minutes` or `Remind me every day at 9am to take my vitamins` in a chat to set a reminder. Closing the window leaves MERGEN in the tray, where reminders keep arriving. Right-click the icon to exit, or turn this off in Settings. **Start with Windows** is optional. Only saved app launches support explicit opt-in auto-start. A delay of two minutes or more changes auto-start to a reminder.
+Use **Tasks** to save a request or reuse supported successful Windows steps. Name a task Study and say `Run task Study`. Saved requests and steps are stored in plain text in the local WebView2 profile. Avoid saving secrets. Write `Remind me to drink water in 10 minutes` or `Remind me every day at 9am to take my vitamins` in a chat to set a reminder. While the window is not in front, Windows notifications report due reminders, finished analyses and long replies, and actions waiting for approval. They never quote your question, and private chats send none. **Quiet hours** in Settings hold them until the hours end, except approval requests, which expire. Closing the window leaves MERGEN in the tray, where reminders keep arriving. Right-click the icon to exit, or turn this off in Settings. **Start with Windows** is optional. Only saved app launches support explicit opt-in auto-start. A delay of two minutes or more changes auto-start to a reminder.
 
 ## Tool permissions
 
@@ -106,7 +106,7 @@ git clone https://github.com/canaslann/MERGEN.git
 Set-Location MERGEN
 python -m pip install Pillow
 cargo build --release --locked -p mergen-cli
-cargo build --release --locked -p mergen-cli --example desktop_worker
+cargo build --release --locked -p mergen-cli --bin desktop_worker
 npm.cmd --prefix ui ci
 npm.cmd --prefix ui run build
 python scripts/setup_engine.py --with-instruct

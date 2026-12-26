@@ -9,8 +9,8 @@ export type Step={op:string,app?:string,command?:string,path?:string,to?:string,
 // "onu" or "uygulamayı", never adds an operation the user did not ask for.
 export type Item={kind:'file'|'folder',path:string,desktop?:boolean,place?:Place,root?:string}
 export type Context={recent?:boolean,op?:string,app?:string,apps?:string[],failed?:boolean,suggest?:string[],item?:Item,file?:Item,dir?:Item,offer?:Step[]}
-export type Reason='close'|'open'|'item'|'later'|'words'|'unclear'|'no'
-export type Reading={steps?:Step[],reason?:Reason,undo?:boolean,recall?:'where'|'what'|'did',offer?:Step[]}
+export type Reason='console'|'close'|'open'|'item'|'later'|'words'|'unclear'|'no'
+export type Reading={steps?:Step[],reason?:Reason,undo?:boolean,settled?:'open'|'close',recall?:'where'|'what'|'did',offer?:Step[]}
 
 // Matching ignores case and Turkish letters. The result has the same length as
 // the input, so a match on it also locates the user's original spelling.
@@ -36,7 +36,7 @@ const later=/\b(?:yarin|tomorrow|tonight|haftaya)\b|\bsaat \d|\b\d{1,2}'[dt][ae]
 const refused=/(?:^|\s)(?:not now|don't|do not|never|sakin|asla|nasil|neden|niye|nicin|ornegin|diyelim|eger|if|how|why|explain|pretend|imagine|instead of|haric|degil|hangi|ne zaman)(?:\s|$)/
 const polite=/^(?:(?:hey )?mergen|tamam(?:dir)?|peki|hadi|haydi|evet|ok(?:ay)?|simdi(?: de)?|once|sonra|ardindan|bir ?de(?: de)?|ayrica|hemen|lutfen|bana|benim icin|dostum|kanka|bro|please|now|then|also|can you|could you|would you|will you|i want you to|i would like you to|go ahead and|bilgisayar(?:im)?da(?:ki)?)(?:\s*,\s*|\s+)(?=\S)/
 const trailing=/[\s,]+(?:lutfen|hemen|artik|bakalim|simdi|ya|dostum|kanka|bro|please|now|for me|benim icin|tamam mi|olur mu|mergen|tesekkurler|sag ?ol|thanks|thank you)$/
-const chatter=/^(?:tamam(?:dir)?|peki|simdi|lutfen|tesekkurler|tesekkur ederim|sag ?ol|please|thanks|thank you|ok(?:ay)?|hey|mergen|selam|merhaba|hello|hi)?$/
+const chatter=/^(?:tamam(?:dir)?|peki|simdi|lutfen|tesekkurler|tesekkur ederim|sag ?ol|please|thanks|thank you|ok(?:ay)?|hey|mergen|selam|merhaba|hello|hi|(?:cok |harika |iyi )*(?:supersin|harikasin|mukemmelsin|adamsin|kralsin|aferin|bravo|eyvallah|iyisin)|(?:cok )?(?:super|harika|guzel|mukemmel|iyi)|great|perfect|awesome|nice|well done|good job)?$/
 const verbs='ac|kapat|olustur|hazirla|baslat|calistir|goster|yaz|ekle|sil|kopyala|tasi|listele|oku|yap|yarat|kur|getir|cal|arat|ara|durdur|duraklat|devam ettir|kis|azalt|artir|yukselt|dusur|kucult|buyut|kilitle|kaydet|al|cek|degistir|adlandir|isimlendir|gec|atla|oynat|sustur|kes|ayarla|gonder|at|sonlandir|onizle|kaldir|bosalt|temizle'
 const inflected=new RegExp('\\b('+verbs+')(?:(?:y?[ae]bilir|[aeiu]?r) ?m[iu]s[iu]n(?:[iu]z)?|m[ae]n[iu](?:z[iu])? (?:istiyorum|isterim|istiyordum|rica ediyorum|rica ederim)|s[ae]n[ae](?: ya)?|y?[iu]n(?:[iu]z)?|y?[iu]?ver(?:sene| lutfen)?|y?[ae]bilir|y?[ae]lim)$')
 const joined=new RegExp('\\b('+verbs+')y?[iu]p\\s+','g')
@@ -419,7 +419,7 @@ function follow(s:string,ctx:Context):Step[]|undefined{
     return [{op:'recycleDocument',path:named.path,...(named.kind==='folder'?{folder:true}:{}),...(named.desktop?{desktop:true}:{}),...(named.place?{place:named.place}:{}),...(named.root!==undefined?{root:named.root}:{})}]
   }
   // "Tekrar dene", "açılmadı", "hâlâ açık": repeat the last app action.
-  if(ctx.recent&&ctx.app&&/^(?:tekrar dene|yeniden dene|bir daha dene|try again|hala (?:acik|calisiyor|acilmadi|kapanmadi|kapali)|acilmadi|kapanmadi|(?:it )?(?:didn't|did not) (?:open|close|work)|it(?:'s| is) still (?:open|running))$/.test(p)&&/^(?:openApp|closeApp)$/.test(ctx.op||''))
+  if(ctx.recent&&ctx.app&&/^(?:(?:hadi |lutfen )?(?:(?:tekrar(?: ?dan)?|yeniden|bastan|(?:bir|bi) daha) )+(?:dene|yap)(?:yin|sene|r misin|meni istiyorum)?|(?:please )?try (?:it |that )?(?:again|once more)|hala (?:acik|calisiyor|acilmadi|kapanmadi|kapali)|acilmadi|kapanmadi|(?:it )?(?:didn't|did not) (?:open|close|work)|it(?:'s| is) still (?:open|running))$/.test(p)&&/^(?:openApp|closeApp)$/.test(ctx.op||''))
     return [{op:ctx.op!,app:ctx.app}]
   if(/^(?:hepsini|ikisini(?: de)?|ikisini|them(?: all)?) (?:kapat|ac)$|^(?:close|open) (?:them(?: all)?|both|all of them)$/.test(p)&&ctx.apps?.length)
     return ctx.apps.map(name=>({op:/kapat|close/.test(p)?'closeApp':'openApp',app:name}))
@@ -439,6 +439,17 @@ function follow(s:string,ctx:Context):Step[]|undefined{
     if(ctx.failed&&(m=take(tidy(s),/^([^ ]+(?: [^ ]+)?)'[yn]?[iu]$/)))return [{op:ctx.op,app:m[1]}]
     if((m=take(tidy(s),/^(.+?) (?:uygulama(?:si|sini)?|program(?:i|ini)?|app|application)(?: (?:da|de))?$/))&&!ordinary.test(plain(m[1])+' ')&&m[1].split(' ').length<4&&!refused.test(p)&&!imperative.test(p))return [{op:ctx.op,app:clean(m[1])}]
   }
+}
+
+/** "Hayır, kapattın, çalıştı": the user saw that a step reported as failed did work. */
+function settled(prompt:string,ctx:Context):Reading['settled']{
+  if(!ctx.recent||!ctx.failed||ctx.op!=='openApp'&&ctx.op!=='closeApp')return
+  const p=plain(prompt).trim().replace(/[\s.!…]+$/,'')
+  if(p.length>70||p.endsWith('?')||/ m[iu]$|\b(?:kapatma|kapanma|acma|acilma|olma|calisma|yapma|basarama)(?!n\b)\w*|\b(?:degil|hala|ama|fakat|yanlis|neden|niye|nasil|not|still|but|wrong|why)\b|n't\b/.test(p))return
+  if(new RegExp('\\b(?:'+verbs+')$').test(plain(tidy(prompt))))return
+  const close=ctx.op==='closeApp'
+  const seen=close?/\b(?:kapattin|kapatmissin|kapandi|kapanmis|kapali|(?:it|you|is|was|has)(?:'s)? closed(?: it)?)\b/:/\b(?:actin|acmissin|acildi|acilmis|acik|(?:it|you|is|was|has)(?:'s)? (?:opened|open)(?: it)?)\b/
+  if(seen.test(p)||/\b(?:calisti|oldu|olmus|halloldu|basardin|yaptin|ise yaradi|it (?:did )?work(?:ed)?|you did it)\b/.test(p))return close?'close':'open'
 }
 
 const past='(?:olusturdu|acti|kapatti|kaydetti|koydu|yazdi|tasidi|kopyaladi|atti|yapti|sildi|indirdi|cekti|aldi|baslatti)n(?:[iu]z)?'
@@ -472,6 +483,11 @@ export function read(prompt:string,ctx:Context={}):Reading|undefined{
   if(/^(?:geri donusum|cop) kutusunu (?:bosalt|temizle)$|^empty (?:the |my )?(?:recycle bin|trash)$/.test(plain(whole)))return {offer:[{op:'emptyBin'}]}
   if(off)return {steps:[{op:'power',command:off[1]||off[4]?'shutdown':off[2]||off[5]?'restart':'sleep'}]}
   if(ctx.op==='power'&&ctx.recent&&unpower.test(plain(normalized).replace(/[.!]+$/,'')))return {steps:[{op:'power',command:'cancel'}]}
+  // Text in a terminal could run as a command. Say so without opening one.
+  const w=plain(whole)
+  if((/^.*\b(?:wez ?ter\w*|termin[ae]l\w*|konsol\w*|cmd|powershell|komut (?:istemi|satiri)\w*)'?(?:[yn]?[ae])(?: icine)? .*\byaz$/.test(w)||/^(?:type|write|enter) .+ (?:in|into|to) (?:the |my )?(?:\w+ )?(?:wezterm|terminal|console|cmd|powershell|command prompt)$/.test(w))&&!refused.test(plain(masked(whole)))&&!/\b(?:kod|script|betik|program)\w* yaz$|^write .*\b(?:code|script|program)\b/.test(w))return {reason:'console'}
+  const seen=settled(normalized,ctx)
+  if(seen)return {settled:seen}
   // "Close", "uygulamayı da kapat", "evet": the previous action gives the name.
   const reference=follow(normalized,ctx)
   if(reference)return reference.length?{steps:reference}:{reason:ctx.offer?'no':'item'}
@@ -558,7 +574,7 @@ export function read(prompt:string,ctx:Context={}):Reading|undefined{
 /** Steps to run. An empty list means an action that must not run as written. */
 export function plan(prompt:string,ctx?:Context):Step[]|undefined{
   const reading=read(prompt,ctx)
-  return reading&&!reading.undo&&!reading.recall?reading.steps||[]:undefined
+  return reading&&!reading.undo&&!reading.recall&&!reading.settled?reading.steps||[]:undefined
 }
 
 const nouns=/\b(?:uygulama(?!li)|program(?!la|ci|m)|klasor|dosya|masa ?ustu|pencere|bilgisayar|ekran goruntusu|tarayici|not defteri|ses seviyesi|parlakli[kg]|bluetooth|wi-?fi|ayarlari|ekrani|gorev cubugu|cop kutusu|geri donusum|folder|file|desktop|window(?!s)|apps?\b|application|notepad|volume|brightness|browser|computer)/
@@ -584,7 +600,7 @@ export function looksLikeAction(prompt:string,ctx:Context={}){
 // it next to them, since "yaz" and "hazırla" are mostly for the chat.
 const strong=/\b(?:ac|kapat|sil|kaldir|tasi|kopyala|baslat|calistir|kucult|buyut|kilitle|kis|sustur|duraklat|oynat|cal|bosalt|temizle|adlandir|yedekle|gir|uyut)(?:y?[iu]p|[iu]?r(?: ?m[iu]s\w*)?|[ae]r|y?[iu]n|y?[iu]n[iu]z|s[ae]n[ae]|m[ae]n\w*|m[ae]k|m[ae]m \w+|y?[ae]bilir\w*|y?[iu]ver\w*|s[iu]n|y?[ae]l[iu]m|[iu]yor\w*)?\b|\b(?:open|close|delete|remove|move|copy|rename|launch|start|quit|mute|lock|shut|restart|empty|clean|play|pause|skip|minimi[sz]e|maximi[sz]e)\b/
 const weak=/\b(?:yaz|yap|hazirla|olustur|yarat|kur|koy|ekle|kaydet|at|al|gec|goster|listele|getir|bul|ara|ver|degistir|duzenle|topla|ayarla|dusur|azalt|artir|yukselt|indir|cek|don|git|lazim|istiyorum|isterim|olsun|gonder|birak|bak|oku|create|make|save|put|show|list|set|turn|take|write|find|need|want|go|switch|read)\w*/
-const things=/\b(?:uygulama|program|klasor|dosya|belge|masa ?ustu|pencere|bilgisayar|laptop|pc|ekran|tarayici|not defteri|ses\b|sesi|sesin|muzi|sarki|parlakli|bluetooth|wi-?fi|karanlik|koyu mod|acik mod|tema|gorev cubugu|cop|geri donusum|indirilen|indirdig|resimler|videolar|hesap makinesi|chrome|edge|firefox|youtube|google|spotify|steam|discord|netflix|whatsapp|word|excel|powerpoint|vs ?code|paint|site|folder|file|desktop|window|apps?\b|notepad|calculator|volume|sound|brightness|browser|computer|screenshot|dark mode|downloads|documents|recycle bin)|\.[a-z0-9]{2,4}\b/
+const things=/\b(?:uygulama|program|klasor|dosya|belge|masa ?ustu|pencere|bilgisayar|laptop|pc|ekran|tarayici|not defteri|terminal|konsol|console|ses\b|sesi|sesin|muzi|sarki|parlakli|bluetooth|wi-?fi|karanlik|koyu mod|acik mod|tema|gorev cubugu|cop|geri donusum|indirilen|indirdig|resimler|videolar|hesap makinesi|chrome|edge|firefox|youtube|google|spotify|steam|discord|netflix|whatsapp|word|excel|powerpoint|vs ?code|paint|site|folder|file|desktop|window|apps?\b|notepad|calculator|volume|sound|brightness|browser|computer|screenshot|dark mode|downloads|documents|recycle bin)|\.[a-z0-9]{2,4}\b/
 const asking=/\b(?:nedir|ne demek|kimdir|kim|nerede yasiyor|kac yasinda|neler oldu|what is|what are|who|when|where is|which)\b/
 /** Worth a look by the local planner. It costs a second and may still decide
  *  that the message belongs to the chat, so this is meant to be generous. */

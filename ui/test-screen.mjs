@@ -18,7 +18,7 @@ for(let i=1;i<=6;i++)writeFileSync(join(folder,'dosya '+i+'.txt'),'x')
 writeFileSync(join(folder,'Alt klasör','içerideki.txt'),'x')
 const shell=code=>execFileSync('powershell.exe',['-NoProfile','-Command',code],{encoding:'utf8',windowsHide:true})
 spawn('explorer.exe',[folder])
-const worker=spawn(resolve('../target/release/examples/desktop_worker.exe'),[],{cwd:resolve('..'),windowsHide:true,
+const worker=spawn(resolve('../target/release/desktop_worker.exe'),[],{cwd:resolve('..'),windowsHide:true,
   env:{...process.env,MERGEN_CHAT_HOME:join(home,'chat'),MERGEN_DESKTOP:home,MERGEN_PRELOAD:'1',MERGEN_GPU_BACKEND:'vulkan',OLLAMA_VULKAN:'true',CUDA_VISIBLE_DEVICES:'-1'},stdio:['pipe','pipe','inherit']})
 let browser
 try{
@@ -41,6 +41,7 @@ try{
   })
   await page.exposeFunction('post',async data=>{
     if(!data)return
+    if(/^(?:notice|question):/.test(data))return
     if(typeof data==='string')return data.startsWith('tasks:')?undefined:send({done:true,result:true})
     if(data.op==='screenAct'){assert.equal(data.target.hwnd,hwnd);acts.push(data.kind)}
     worker.stdin.write(JSON.stringify(data)+'\n')

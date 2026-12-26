@@ -1,8 +1,9 @@
 use super::{chunk, emit, json, App, Instant, Result, Value};
 use mergen_core::history::Turn;
 use mergen_core::ollama_engine::Conversation;
-use std::io::Write;
-use std::process::Command;
+use std::io::{self, BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 /// How long a helper may stay silent, and how long it may take altogether.
@@ -18,32 +19,33 @@ fn limits(op: &str) -> (Duration, Duration) {
     (Duration::from_secs(quiet), Duration::from_secs(total))
 }
 
-pub fn process(req: &Value) -> Result<Value> {
+// Streamed separately from the JSON payload. The combined Python modules
+// exceed the Windows command-line limit.
+const SCRIPT: &str = concat!(
+    "MERGEN_RECALL_WORKER = True\n",
+    "WINDOWS_OCR = r'''",
+    include_str!("../../../../python/windows_ocr.ps1"),
+    "'''\n",
+    include_str!("../../../../python/visual_reader.py"),
+    "\n",
+    include_str!("../../../../python/documents.py"),
+    "\n",
+    include_str!("../../../../python/full_document.py"),
+    "\n",
+    include_str!("../../../../python/compare_documents.py"),
+    "\n",
+    include_str!("../../../../python/web_search.py"),
+    "\n",
+    include_str!("../../../../python/desktop_media.py")
+);
+
+fn python() -> Command {
     let mut cmd = Command::new("python");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    // Stream the bundled source separately from the JSON payload. The
-    // combined Python modules exceed the Windows command-line limit.
-    const SCRIPT: &str = concat!(
-        "MERGEN_RECALL_WORKER = True\n",
-        "WINDOWS_OCR = r'''",
-        include_str!("../../../../python/windows_ocr.ps1"),
-        "'''\n",
-        include_str!("../../../../python/visual_reader.py"),
-        "\n",
-        include_str!("../../../../python/documents.py"),
-        "\n",
-        include_str!("../../../../python/full_document.py"),
-        "\n",
-        include_str!("../../../../python/compare_documents.py"),
-        "\n",
-        include_str!("../../../../python/web_search.py"),
-        "\n",
-        include_str!("../../../../python/desktop_media.py")
-    );
     cmd.args([
         "-I",
         "-X",
@@ -55,9 +57,107 @@ pub fn process(req: &Value) -> Result<Value> {
         ),
         ".tools",
     ]);
+    cmd
+}
+
+fn checked(value: Value) -> Result<Value> {
+    match value["error"].as_str() {
+        Some(code) => Err(code.to_owned().into()),
+        None => Ok(value),
+    }
+}
+
+/// Answers questions about attached files. It stays open between questions,
+/// because loading its encoder takes longer than answering. It ends by itself
+/// after idle minutes.
+pub(super) struct Helper {
+    // First, so that it ends before its pipes close.
+    _child: super::documents::Running,
+    requests: Sender<Vec<u8>>,
+    lines: Receiver<io::Result<String>>,
+}
+
+impl Helper {
+    fn start() -> io::Result<Self> {
+        let mut child = python()
+            .arg("--serve")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let (requests, waiting) = mpsc::channel::<Vec<u8>>();
+        // Files can be large. Writing here would delay a cancel.
+        std::thread::spawn(move || {
+            let mut write = |bytes: &[u8]| input.write_all(bytes).and_then(|()| input.flush());
+            if write(SCRIPT.as_bytes()).is_ok() {
+                for bytes in waiting {
+                    if write(&bytes).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let (sender, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in output.lines() {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            requests,
+            lines,
+            _child: super::documents::Running(child),
+        })
+    }
+
+    /// None when the helper ended instead of answering. After an error a late
+    /// answer may still arrive, so the helper must not be used again.
+    fn ask(
+        &self,
+        req: &Value,
+        (quiet, total): (Duration, Duration),
+        stopped: impl Fn() -> bool,
+        mut progress: impl FnMut(Value) -> io::Result<()>,
+    ) -> io::Result<Option<Value>> {
+        let mut bytes = serde_json::to_vec(req)?;
+        bytes.push(b'\n');
+        if self.requests.send(bytes).is_err() {
+            return Ok(None);
+        }
+        let start = Instant::now();
+        let mut heard = start;
+        loop {
+            match self.lines.recv_timeout(Duration::from_millis(50)) {
+                Ok(line) => {
+                    heard = Instant::now();
+                    let event: Value = serde_json::from_str(&line?)?;
+                    if event.get("progress").is_none() {
+                        return Ok(Some(event));
+                    }
+                    progress(event)?;
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(None),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if stopped() {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "canceled"));
+            }
+            if heard.elapsed() > quiet || start.elapsed() > total {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "timeout"));
+            }
+        }
+    }
+}
+
+/// Run one request in its own process. Web pages and new files are read here,
+/// away from the helper that holds the text of earlier ones.
+pub fn process(req: &Value) -> Result<Value> {
     let mut value = Value::Null;
     let finished = super::documents::supervise(
-        cmd,
+        python(),
         |input| {
             let mut input = std::io::BufWriter::new(input);
             input.write_all(SCRIPT.as_bytes())?;
@@ -79,10 +179,7 @@ pub fn process(req: &Value) -> Result<Value> {
     if !finished || value.is_null() {
         return Err("invalidFile".into());
     }
-    if let Some(code) = value["error"].as_str() {
-        return Err(code.to_owned().into());
-    }
-    Ok(value)
+    checked(value)
 }
 
 fn clipped(s: &str, limit: usize) -> String {
@@ -177,6 +274,32 @@ fn condense(session: &Conversation<'_>, prompt: &str, sources: &mut [Value]) -> 
 }
 
 impl App {
+    fn ask_media(&mut self, req: &Value) -> Result<Value> {
+        let limits = limits(req["op"].as_str().unwrap_or_default());
+        loop {
+            // Taken out, so that any failure below also ends the helper.
+            let open = self.media.take();
+            let reused = open.is_some();
+            let helper = match open {
+                Some(helper) => helper,
+                None => Helper::start()?,
+            };
+            let mut silent = true;
+            let answer = helper.ask(req, limits, super::canceled, |event| {
+                silent = false;
+                emit(event)
+            })?;
+            if let Some(value) = answer {
+                self.media = Some(helper);
+                return checked(value);
+            }
+            // It may have closed for idleness just before this request.
+            if !(reused && silent) {
+                return Err("invalidFile".into());
+            }
+        }
+    }
+
     pub(super) fn document_turn(
         &mut self,
         req: &Value,
@@ -266,7 +389,7 @@ impl App {
                     emit(
                         json!({"progress":{"phase":"index","file":i+1,"files":files.len(),"percent":i*100/files.len()}}),
                     )?;
-                    let index = process(&json!({"op":"index","file":doc}))?;
+                    let index = self.ask_media(&json!({"op":"index","file":doc}))?;
                     doc["index"] = index;
                     let snapshot = serde_json::to_string(&doc)?;
                     if let Some(old) = original {
@@ -312,7 +435,7 @@ impl App {
                 }) {
                 Value::Array(inputs.iter().map(|d|json!({"mode":"excerpt","reranked":false,"name":d["name"],"page":d["parts"][0][0],"part":1,"text":d["parts"][0][1]})).collect())
             } else {
-                process(
+                self.ask_media(
                     &json!({"op":op,"prompt":prompt,"previous":req["previous"],"files":inputs}),
                 )?
             };
@@ -436,5 +559,43 @@ impl App {
             result["id"] = json!(id);
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn question(prompt: &str) -> Value {
+        json!({"op":"passages","prompt":prompt,"files":[{"name":"a.txt",
+            "parts":[[1,"The code is KUZ-18."],[2,"The city is Bursa."]]}]})
+    }
+
+    #[test]
+    fn one_helper_answers_several_questions() {
+        let limits = (Duration::from_secs(60), Duration::from_secs(60));
+        let helper = Helper::start().unwrap();
+        let ask = |req: &Value| helper.ask(req, limits, || false, |_| Ok(()));
+        let first = ask(&question("KUZ-18")).unwrap().unwrap();
+        assert_eq!(first[0]["page"], 1);
+        // A request that fails leaves the helper ready for the next one.
+        let failed = ask(&json!({"op":"passages"})).unwrap().unwrap();
+        assert!(checked(failed).is_err());
+        let second = ask(&question("Bursa")).unwrap().unwrap();
+        assert_eq!(second[0]["page"], 2);
+        let stopped = helper.ask(&question("Bursa"), limits, || true, |_| Ok(()));
+        if let Err(error) = stopped {
+            assert_eq!(error.to_string(), "canceled");
+        }
+    }
+
+    #[test]
+    fn a_closed_helper_is_noticed() {
+        let limits = (Duration::from_secs(60), Duration::from_secs(60));
+        let mut helper = Helper::start().unwrap();
+        helper._child.0.kill().unwrap();
+        helper._child.0.wait().unwrap();
+        let answer = helper.ask(&question("Bursa"), limits, || false, |_| Ok(()));
+        assert!(answer.unwrap().is_none());
     }
 }

@@ -52,7 +52,7 @@ def build():
     sdk()
     icon()
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    recycle = ROOT / "target/release/examples/mergen_recycle.exe"
+    recycle = ROOT / "target/release/mergen_recycle.exe"
     subprocess.run([compiler, "/nologo", "/target:winexe", "/platform:x64",
                     "/out:" + str(recycle), ROOT / "ui/windows/Recycle.cs"], check=True)
     assistant = recycle.with_name("mergen_assistant.exe")
@@ -67,7 +67,7 @@ def build():
         assistant,
         recycle,
         OUT / "Microsoft.Web.WebView2.Core.dll", OUT / "Microsoft.Web.WebView2.WinForms.dll",
-        OUT / "WebView2Loader.dll", OUT / "LICENSE.txt", ROOT / "target/release/examples/desktop_worker.exe"
+        OUT / "WebView2Loader.dll", OUT / "LICENSE.txt", ROOT / "target/release/desktop_worker.exe"
     ]}
     for name in ["index.html", "mark.svg", "dist/main.js", "dist/main.css"]:
         resources["web/" + Path(name).name] = ROOT / "ui" / name

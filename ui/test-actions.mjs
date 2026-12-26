@@ -12,8 +12,8 @@ import assert from 'node:assert/strict'
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
 const suffix=process.platform==='win32'?'.exe':''
-const exe=['release','debug'].map(kind=>join(root,'target',kind,'examples','desktop_worker'+suffix)).find(existsSync)
-assert.ok(exe,'Build the desktop_worker example first')
+const exe=['release','debug'].map(kind=>join(root,'target',kind,'desktop_worker'+suffix)).find(existsSync)
+assert.ok(exe,'Build desktop_worker first')
 const home=mkdtempSync(join(tmpdir(),'mergen-actions-'))
 const places={DESKTOP:'Desktop',DOCUMENTS:'Documents',DOWNLOADS:'Downloads',PICTURES:'Pictures',MUSIC:'Music',VIDEOS:'Videos'}
 const env={...process.env,MERGEN_CHAT_HOME:join(home,'chats'),MERGEN_PRELOAD:'0'}
@@ -198,6 +198,10 @@ try{
   assert.deepEqual(live.filter(p=>p.phase==='act').map(p=>p.actions.length),[0,1,2])
   assert.equal(many.meta.actions[1].undo,true)
   await expect('geri al',/Sesi %50 yaptım\.\nSpotify'ı tamamen kapattım/,'ok,ok')
+  await expect('wezterne merhaba yazar mısın',/Terminal pencerelerine yazı göndermiyorum/,'none')
+  await expect("Taslak'ı kapat",/hâlâ açık/,'fail')
+  await expect('tekrar dan dene',/hâlâ açık/,'fail')
+  await expect('hayır kapattın dostum çalışt',/Haklısın, Taslak kapanmış/,'none')
   calls.splice(0)
   await expect("YouTube'u aç",/YouTube sitesini açtım/)
   assert.deepEqual(calls.splice(0),[['openApp','YouTube'],['external','https://www.youtube.com/']])

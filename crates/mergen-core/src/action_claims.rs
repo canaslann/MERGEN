@@ -203,6 +203,111 @@ pub(crate) fn risky(prompt: &str) -> bool {
     })
 }
 
+/// A story may contain a character who cannot use a computer.
+pub(crate) fn tells(prompt: &str) -> bool {
+    keys(prompt).iter().any(|w| {
+        [
+            "hikaye",
+            "masal",
+            "roman",
+            "siir",
+            "oyku",
+            "senaryo",
+            "cevir",
+            "story",
+            "poem",
+            "novel",
+            "translate",
+        ]
+        .iter()
+        .any(|t| w.starts_with(t))
+    })
+}
+
+/// "I am an AI and cannot touch your computer." The app around this chat can,
+/// so this is false, and the model repeats it in every later reply.
+pub(crate) fn denies(text: &str) -> bool {
+    text.split_inclusive(['.', '!', '?', '\n']).any(|sentence| {
+        let words = keys(sentence);
+        let any = |stems: &[&str]| words.iter().any(|w| stems.iter().any(|s| w.starts_with(s)));
+        if sentence.ends_with('?') || any(&["telefon", "phone"]) {
+            return false;
+        }
+        let turkish = any(&[
+            "bilgisayar",
+            "terminal",
+            "konsol",
+            "program",
+            "uygulama",
+            "pencere",
+            "klavye",
+            "fare",
+        ]) && (words.iter().any(|w| {
+            [
+                "acam",
+                "kapatam",
+                "yazam",
+                "yapam",
+                "erisem",
+                "baglanam",
+                "dokunam",
+                "calistiram",
+                "baslatam",
+                "silem",
+                "tasiyam",
+                "olusturam",
+                "tiklayam",
+                "yonetem",
+                "edem",
+                "basam",
+                "gonderem",
+                "gerceklestirem",
+                "ulasam",
+                "girem",
+                "gecem",
+            ]
+            .iter()
+            .any(|s| w.starts_with(s))
+                && ["mam", "mem", "miyorum", "mayacagim", "meyecegim"]
+                    .iter()
+                    .any(|e| w.ends_with(e))
+        }) || any(&["erisim", "yeteneg", "yetenek", "yetki"])
+            && any(&["yok", "bulunmuyor", "degil"]));
+        let plain = folded(sentence).replace('’', "'");
+        let english = [
+            "i can't",
+            "i cannot",
+            "i can not",
+            "i am unable",
+            "i'm unable",
+            "i am not able",
+            "i'm not able",
+            "i don't have",
+            "i do not have",
+            "i have no",
+        ]
+        .iter()
+        .any(|s| plain.contains(s))
+            && any(&[
+                "computer", "terminal", "program", "app", "window", "keyboard", "mouse",
+            ])
+            && any(&[
+                "open", "clos", "control", "access", "typ", "run", "launch", "click", "interact",
+                "abilit", "execut", "manag",
+            ]);
+        turkish || english
+    })
+}
+
+/// What replaces such a reply, in its language.
+pub(crate) fn abilities(denial: &str) -> &'static str {
+    if keys(denial).iter().any(|w| w == "i" || w.starts_with("i'")) {
+        "I can open and close programs, type into windows and manage your files. I do not type into terminals, because text there could run as a command. If you want something done, say it directly, for example “close Spotify”."
+    } else {
+        "Program açıp kapatabilir, pencerelere yazı yazabilir ve dosyalarını düzenleyebilirim. Terminallere yazı göndermem, çünkü orada yazılan metin komut olarak çalışabilir. Bir işlem istiyorsan açıkça söyle, örneğin “Spotify’ı kapat”."
+    }
+}
+
 /// The language of a claim (true for Turkish) that no logged action supports.
 pub(crate) fn unsupported(sentence: &str, prompt: &str, log: &[&Past]) -> Option<bool> {
     if sentence.chars().count() > 200 || sentence.contains(['"', '“', '`', '«']) {
@@ -486,6 +591,37 @@ mod tests {
             assert_eq!(unsupported(reply, prompt, &all), None, "{reply}");
         }
         assert!(risky("Steam uygulaması") && risky("open it") && !risky("Mergen ne demek"));
+    }
+
+    #[test]
+    fn denials_of_the_apps_abilities_are_recognised() {
+        for reply in [
+            // From a real chat
+            "Kapatmadım dostum, çünkü ben bir yapay zeka asistanıyım ve bilgisayarına doğrudan erişimim yok; sadece seninle konuşabilirim.",
+            "Hayır, senin bilgisayarında hiçbir şey yapamıyorum.",
+            "Hayır, Wezterm terminaline doğrudan yazamam.",
+            "Ben bir yapay zeka asistanıyım ve doğrudan bilgisayarınla etkileşime giremem.",
+            "Programları kapatma veya başlatma yeteneğim bulunmuyor.",
+            "I'm an AI, so I can't open programs on your computer.",
+            "I don't have access to your computer.",
+        ] {
+            assert!(denies(reply), "{reply}");
+            assert!(!denies(abilities(reply)), "{reply}");
+        }
+        assert!(abilities("I can't open programs.").starts_with("I can"));
+        assert!(abilities("Terminale yazamam.").starts_with("Program"));
+        for reply in [
+            "Tamam, programı birlikte planlayalım.",
+            "Dosya Gezgini kapatılamadı.",
+            "Programı açamıyorsan yeniden yükle.",
+            "Telefonundaki uygulamaları açamam.",
+            "Bu soruya cevap veremem.",
+            "You can't open two windows at once.",
+            "İyi ki varsın dostum.",
+        ] {
+            assert!(!denies(reply), "{reply}");
+        }
+        assert!(tells("Bana bir hikaye yaz") && !tells("terminale merhaba yaz"));
     }
 
     #[test]

@@ -220,6 +220,7 @@ export function asked(steps:Step[],tr:boolean):string{
 export function hint(reason:string|undefined,tr:boolean){
   const t:T=(a,b)=>tr?a:b
   switch(reason){
+    case 'console':return t('Terminal pencerelerine yazı göndermiyorum, çünkü orada yazılan metin komut olarak çalışabilir. Diğer pencerelere yazabilirim, örneğin: Not Defteri’ne “merhaba” yaz.','I do not type into terminal windows, because text there could run as a command. I can type into other windows, for example: type "hello" into Notepad.')
     case 'close':return t('Neyi kapatayım? Örneğin “Spotify’ı kapat” de.','What should I close? For example, say "Close Spotify".')
     case 'open':return t('Neyi açayım? Örneğin “Spotify’ı aç” de.','What should I open? For example, say "Open Spotify".')
     case 'item':return t('Hangi dosyayı veya klasörü kastettiğini bulamadım. Adını yazar mısın?','Which file or folder do you mean? Please write its name.')

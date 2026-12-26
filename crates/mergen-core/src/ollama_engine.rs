@@ -291,6 +291,7 @@ impl crate::model_runtime::ModelRuntime<OllamaEngine> {
             model,
             history: Vec::new(),
             spoken: false,
+            acts: false,
         })
     }
 
@@ -316,6 +317,8 @@ pub struct Conversation<'a> {
     model: &'a OllamaModel,
     history: Vec<Past>,
     spoken: bool,
+    /// The program around this chat can open apps, type and manage files.
+    acts: bool,
 }
 
 /// Added to the instructions when the reply is read aloud.
@@ -371,6 +374,12 @@ impl Conversation<'_> {
     /// Keep replies short and free of markup for speech.
     pub fn speak_replies(&mut self, spoken: bool) {
         self.spoken = spoken;
+    }
+
+    /// The desktop app runs computer actions beside this chat, so a reply
+    /// must not deny that they exist. The terminal chat has none.
+    pub fn beside_actions(&mut self) {
+        self.acts = true;
     }
 
     pub fn answer_document(
@@ -597,6 +606,11 @@ impl Conversation<'_> {
         let extra = repeated
             .as_ref()
             .map_or(0, |r| estimate(r).saturating_sub(estimate(prompt)));
+        if self.acts && retain {
+            // One refusal in the chat is repeated in every later reply.
+            self.history
+                .retain(|p| p.action || p.answer.len() > 900 || !action_claims::denies(&p.answer));
+        }
         // The instructions share the window with the conversation.
         let mut rules = String::from(NO_TOOLS);
         if unified && about_names(prompt) {
@@ -607,6 +621,11 @@ impl Conversation<'_> {
         }
         if self.spoken {
             rules.push_str(SPOKEN);
+        }
+        if self.acts
+            && (action_claims::risky(prompt) || retain && self.history.iter().any(|p| p.action))
+        {
+            rules.push_str(APP_ACTS);
         }
         let own_rule = (memories.is_empty() && excerpt.is_none() && retain).then(|| {
             if unified {
@@ -668,6 +687,7 @@ impl Conversation<'_> {
             strip: address_used(&self.history, &forms),
             forms,
             hold: action_claims::risky(prompt) || !actions.is_empty(),
+            acts: self.acts && !action_claims::tells(prompt),
             prompt,
             actions: actions.clone(),
             buffer: String::new(),
@@ -722,6 +742,8 @@ struct Guard<'a> {
     strip: bool,
     /// Hold back whole sentences until they are known to be harmless.
     hold: bool,
+    /// Replace a reply that denies what the app can do.
+    acts: bool,
     prompt: &'a str,
     actions: Vec<&'a Past>,
     buffer: String,
@@ -762,7 +784,11 @@ impl Guard<'_> {
             self.buffer = rest;
         }
         let shown = self.answer.chars().count();
-        if shown + self.buffer.chars().count() > HELD_CHARS {
+        // A sentence that started in time is still checked to its end.
+        if shown.max(self.buffer.chars().count()) > HELD_CHARS {
+            if self.denied(&self.buffer) {
+                return self.check(emit);
+            }
             self.hold = false;
             return self.release(emit);
         }
@@ -778,8 +804,23 @@ impl Guard<'_> {
         emit(&text)
     }
 
+    fn denied(&self, text: &str) -> bool {
+        self.acts && action_claims::denies(text)
+    }
+
     /// Show the buffered sentence, or the truth in its place.
     fn check(&mut self, emit: &mut impl FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+        if self.denied(&self.buffer) {
+            // The space after the previous sentence belongs to this one.
+            let gap = self.buffer.len() - self.buffer.trim_start().len();
+            self.buffer = format!(
+                "{}{}",
+                &self.buffer[..gap],
+                action_claims::abilities(&self.buffer)
+            );
+            self.corrected = true;
+            return self.release(emit);
+        }
         if let Some(turkish) = action_claims::unsupported(&self.buffer, self.prompt, &self.actions)
         {
             self.buffer = action_claims::correction(turkish).to_owned();
@@ -807,6 +848,11 @@ impl Guard<'_> {
             let mut rest = self.answer.as_str();
             while !rest.is_empty() {
                 let (sentence, next) = rest.split_at(sentence_end(rest).unwrap_or(rest.len()));
+                if self.denied(sentence) {
+                    self.buffer = format!("\n\n{}", action_claims::abilities(sentence));
+                    self.corrected = true;
+                    break;
+                }
                 if let Some(turkish) =
                     action_claims::unsupported(sentence, self.prompt, &self.actions)
                 {
@@ -984,6 +1030,9 @@ const NAMES: &str = " MERGEN is your own name, never the user's: \"Senin adın n
 const LOGGED_ACTIONS: usize = 6;
 /// Holds for every reply: this path has no tools.
 const NO_TOOLS: &str = " Computer actions are run by the app, not by your reply. Never say that you opened, closed, created or deleted anything on the computer.";
+/// The model took "you have no tools" for "MERGEN cannot do this" and denied
+/// what the app had just done. Sent only where the computer is the subject.
+const APP_ACTS: &str = " The app you belong to can open and close programs, type into windows and manage files. Never say that you or MERGEN cannot do that or have no access to the computer. If the user asks for such an action here, say in one sentence that you did not understand which action to run and ask for the program and the action. If the user says that an action worked, believe them.";
 /// Without this the small models make up a meaning. Sent only when asked.
 const NAME: &str = " You are named after Mergen, the deity of wisdom and reason in Turkic mythology, associated with archery. In Mongolian, mergen means wise and skilled marksman. Use only these facts about the name.";
 
@@ -2350,6 +2399,7 @@ mod tests {
                 model: &model,
                 history: past,
                 spoken: false,
+                acts: true,
             };
             chat.send_with_context(prompt, memories, true, None, |part| {
                 shown.push_str(part);
@@ -2420,6 +2470,31 @@ mod tests {
         let (shown, turn, _) = exchange(vec![], &[], "Notlar", "Tamam. Klasörü sildim.");
         assert!(shown.starts_with("Tamam. Klasörü sildim.\n\nBu mesajda"));
         assert_eq!(turn.answer, shown);
+    }
+
+    #[test]
+    fn a_reply_never_denies_what_the_app_can_do() {
+        let refusal = "Doğrudan bilgisayarına bağlanamam, terminale yazı yazamam.";
+        let history = vec![
+            past("Terminale merhaba yaz", refusal, false),
+            past("Gezgini kapat", "Dosya Gezgini hâlâ açık.", true),
+            past("Teşekkürler", "Rica ederim.", false),
+        ];
+        let prompt = "Hiçbir şey yapamıyor musun?";
+        let (shown, turn, sent) = exchange(
+            history,
+            &[],
+            prompt,
+            &format!("Üzgünüm. {refusal} Sadece konuşurum."),
+        );
+        let truth = action_claims::abilities(refusal);
+        assert_eq!(shown, format!("Üzgünüm. {truth}"));
+        assert_eq!(turn.answer, shown);
+        // The earlier refusal is not repeated to the model.
+        assert!(!sent.to_string().contains("bağlanamam"));
+        assert!(sent.to_string().contains("Rica ederim"));
+        let (shown, ..) = exchange(vec![], &[], "Selam", refusal);
+        assert!(shown.ends_with(truth));
     }
 
     #[test]
@@ -2560,6 +2635,7 @@ mod tests {
                 model: &model,
                 history: Vec::new(),
                 spoken: false,
+                acts: true,
             }
             .extract_memories(
                 "Hedefim öğretmen olmak, boş zamanımda gitar çalıyorum",

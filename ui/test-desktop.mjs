@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 const home=mkdtempSync(join(tmpdir(),'mergen-ui-'))
 const note=join(home,'Deneme.md')
 writeFileSync(note,'Teslim tarihi 24 Mayıs 2029. Referans KUZEY-18.')
-const worker=spawn(resolve('../target/release/examples/desktop_worker'+(process.platform==='win32'?'.exe':'')),[],{
+const worker=spawn(resolve('../target/release/desktop_worker'+(process.platform==='win32'?'.exe':'')),[],{
   cwd:resolve('..'),windowsHide:true,env:{...process.env,MERGEN_CHAT_HOME:home,MERGEN_DESKTOP:home,MERGEN_GPU_BACKEND:'vulkan',OLLAMA_VULKAN:'true',CUDA_VISIBLE_DEVICES:'-1'},stdio:['pipe','pipe','inherit']
 })
 let browser
@@ -40,6 +40,7 @@ try{
     if(!/Execution context was destroyed/.test(error.message))throw error
   }))
   let incoming='',micMode='allow'
+  const notices=[]
   await page.exposeFunction('post',data=>{
     if(typeof data==='string' && data.startsWith('part:')){
       incoming+=data.slice(5)
@@ -49,6 +50,7 @@ try{
       data=JSON.parse(incoming+data.slice(4))
       incoming=''
     }
+    if(/^(?:notice|question):/.test(data))return void notices.push(data)
     // Speech has its own pipe. See test-voice.mjs for its behavior.
     // Reminders have their own pipe too. See test-tasks.mjs.
     if(typeof data==='string'&&data.startsWith('tasks:'))return send({lane:'tasks',done:true,result:{tasks:[],due:[]},rid:JSON.parse(data.slice(6)).rid})
@@ -528,6 +530,8 @@ try{
     await page.locator('.send').click()
     await page.locator('.analysisResult').nth(1).getByText(/Saved result/).waitFor()
     await shot('analysis-cache')
+    assert.ok(notices.includes('notice:Belge analizin hazır.')||notices.includes('notice:Your document analysis is ready.'),notices.join())
+    assert.ok(notices.some(x=>x.startsWith('question:')),notices.join())
     console.log('Analysis and saved results OK')
     await click('New chat')
     await page.locator('input[type=file]').setInputFiles({name:'Sample.md',mimeType:'text/plain',buffer:Buffer.from(

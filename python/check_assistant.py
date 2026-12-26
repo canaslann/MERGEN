@@ -7,7 +7,7 @@ import tempfile
 import time
 
 root = Path(__file__).resolve().parents[1]
-exe = root / "target/release/examples/desktop_worker.exe"
+exe = root / "target/release/desktop_worker.exe"
 
 def run():
     with tempfile.TemporaryDirectory() as home, subprocess.Popen(

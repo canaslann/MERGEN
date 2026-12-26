@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import unicodedata
 from contextlib import closing
+from functools import lru_cache
 from pathlib import Path
 
 LIMIT = 40 * 1024 * 1024
@@ -35,6 +36,13 @@ class Encoder:
         hidden = self.model.run(None, {name: feed[name] for name in self.inputs})[0]
         pooled = np.sum(hidden * mask[:, :, None].astype(np.float32), axis=1)
         return pooled / np.maximum(np.linalg.norm(pooled, axis=1, keepdims=True), 1e-9)
+
+
+
+@lru_cache(maxsize=1)
+def shared_encoder(root):
+    """Loading takes over a second, so a process keeps the encoder it loaded."""
+    return Encoder(root)
 
 
 def normalize(value):

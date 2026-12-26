@@ -70,7 +70,7 @@ def check_languages(send, failed):
 
 def check(home):
     failed = []
-    with subprocess.Popen([ROOT / "target/release/examples/desktop_worker.exe"], stdin=subprocess.PIPE,
+    with subprocess.Popen([ROOT / "target/release/desktop_worker.exe"], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True, encoding="utf8", cwd=ROOT, env=chat_env(home)) as worker:
         def send(op, **args):
             start, text, loads = time.time(), "", []

@@ -55,7 +55,7 @@ def check(worker):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as home, subprocess.Popen(
-            [ROOT / "target/release/examples/desktop_worker.exe"], cwd=ROOT,
+            [ROOT / "target/release/desktop_worker.exe"], cwd=ROOT,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
             encoding="utf8", env=chat_env(home)) as worker:
         try:

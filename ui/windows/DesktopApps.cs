@@ -418,9 +418,14 @@ static partial class DesktopApps
         if(!IsWindowVisible(hwnd) || IsWindowVisible(GetWindow(hwnd,4)))return false;
         string kind=Kind(hwnd);
         if(kind=="Tao Thread Event Target" || kind=="com.epicgames.eglv2-sic" || ShellWindow(kind))return false;
+        // Explorer keeps a hidden full-screen window without a title. It never
+        // closes. A window on another virtual desktop is hidden too, but titled.
+        int cloak;
+        if(GetWindowTextLength(hwnd)==0 && DwmGetWindowAttribute(hwnd,14,out cloak,4)==0 && cloak!=0)return false;
         Bounds r;
         return IsIconic(hwnd) || (GetWindowRect(hwnd,out r) && r.Right-r.Left>32 && r.Bottom-r.Top>24);
     }
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr hwnd);
 
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd,uint command);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);

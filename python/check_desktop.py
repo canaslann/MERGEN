@@ -14,7 +14,7 @@ from check_chat_history import ROOT, chat_env
 def check(home):
     path = home / "örnek metin.md"
     path.write_text("Deneme projesinin teslim tarihi 15 Temmuz 2031. Kod KAVUN-78.", encoding="utf8")
-    with subprocess.Popen([ROOT / "target/release/examples/desktop_worker.exe"],
+    with subprocess.Popen([ROOT / "target/release/desktop_worker.exe"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                           encoding="utf8", cwd=ROOT, env=chat_env(home)) as worker:
         def send(op, **args):

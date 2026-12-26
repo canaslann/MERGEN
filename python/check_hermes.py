@@ -10,7 +10,7 @@ root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as home:
     start = time.monotonic()
     with subprocess.Popen(
-        [root / "target/release/examples/desktop_worker.exe"], cwd=root,
+        [root / "target/release/desktop_worker.exe"], cwd=root,
         env=dict(os.environ, MERGEN_CHAT_HOME=home, MERGEN_DESKTOP=home,
                  MERGEN_PRELOAD="1", MERGEN_GPU_BACKEND="vulkan",
                  OLLAMA_VULKAN="true", CUDA_VISIBLE_DEVICES="-1"),

@@ -1,6 +1,7 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -28,6 +29,11 @@ sealed class MainWindow : Form
     // Closing the window keeps MERGEN in the tray, so reminders still arrive.
     bool stay = true, leaving, turkish;
     int reminded;
+    // Minutes of the day without notifications. Kept in a file, because the first
+    // reminder can come before the page is loaded.
+    int quietFrom, quietTo;
+    readonly List<string> held = new List<string>();
+    readonly Timer quietEnd = new Timer { Interval = 20000 };
     Process tasks;
     readonly System.Threading.SemaphoreSlim taskWriting = new System.Threading.SemaphoreSlim(1, 1);
     bool compact, wasMaximized;
@@ -252,7 +258,10 @@ sealed class MainWindow : Form
         };
         // The icon may only be there for a reminder, see Remind.
         tray.BalloonTipClicked += delegate { RestoreWindow(); };
-        Activated += delegate { tray.Visible = trayWanted; };
+        Activated += delegate { tray.Visible = trayWanted; held.Clear(); };
+        quietEnd.Tick += delegate { EndQuiet(); };
+        try { Quiet(File.ReadAllText(QuietFile), false); }
+        catch (Exception) { }
         BackColor = Color.Black;
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(420, 540);
@@ -261,7 +270,7 @@ sealed class MainWindow : Form
         PlaceView();
         idle.Tick += delegate { StopWorker(); };
         speechIdle.Tick += delegate { StopSpeech(); };
-        FormClosing += delegate { UnregisterHotKey(Handle,2); QuickAccess(false); tray.Dispose(); StopWorker(); StopSpeech(); StopTasks(); idle.Dispose(); speechIdle.Dispose(); };
+        FormClosing += delegate { UnregisterHotKey(Handle,2); QuickAccess(false); tray.Dispose(); StopWorker(); StopSpeech(); StopTasks(); idle.Dispose(); speechIdle.Dispose(); quietEnd.Dispose(); };
         if (Program.Testing) { Opacity = 0; ShowInTaskbar = false; }
     }
 
@@ -577,15 +586,60 @@ sealed class MainWindow : Form
 
     public sealed class DueEvent { public string[] fresh { get; set; } }
 
-    // The page shows reminders itself. Windows helps when nobody is looking at it.
     void Remind(string line)
     {
+        var fresh = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<DueEvent>(line).fresh;
+        if (fresh != null && fresh.Length > 0) Announce(String.Join("\n", fresh), true);
+    }
+
+    static string QuietFile { get { return Path.Combine(Program.Home, "quiet-hours.txt"); } }
+
+    bool Quiet(string value, bool save)
+    {
+        var parts = value.Split(':');
+        int from, to;
+        if (parts.Length != 2 || !Int32.TryParse(parts[0], out from) || !Int32.TryParse(parts[1], out to)) return false;
+        if (from < 0 || from >= 1440 || to < 0 || to >= 1440) return false;
+        quietFrom = from;
+        quietTo = to;
+        if (save)
+        {
+            try { File.WriteAllText(QuietFile, value); }
+            catch (Exception) { return false; }
+        }
+        EndQuiet();
+        return true;
+    }
+
+    bool IsQuiet()
+    {
+        int now = (int)DateTime.Now.TimeOfDay.TotalMinutes;
+        if (quietFrom == quietTo) return false;
+        return quietFrom < quietTo ? now >= quietFrom && now < quietTo : now >= quietFrom || now < quietTo;
+    }
+
+    void EndQuiet()
+    {
+        if (IsQuiet()) return;
+        quietEnd.Stop();
+        if (held.Count == 0) return;
+        string text = String.Join("\n", held);
+        held.Clear();
+        Announce(text, true);
+    }
+
+    // The page shows everything itself. Windows helps when nobody is looking at it.
+    void Announce(string text, bool keep)
+    {
         if (Visible && WindowState != FormWindowState.Minimized && ActiveForm != null) return;
+        if (IsQuiet())
+        {
+            if (keep && !held.Contains(text)) held.Add(text);
+            quietEnd.Start();
+            return;
+        }
         reminded++;
         if (Program.Testing) return;
-        var fresh = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<DueEvent>(line).fresh;
-        if (fresh == null || fresh.Length == 0) return;
-        string text = String.Join("\n", fresh);
         if (text.Length > 240) text = text.Substring(0, 239) + "…";
         // Windows drops the notification together with its icon, so the icon
         // stays until the window is used again.
@@ -630,6 +684,8 @@ sealed class MainWindow : Form
         if (request == "\"cut\"") { CancelRequest(true); return; }
         if (request.StartsWith("\"speech:")) { ReceiveSpeech(args.TryGetWebMessageAsString().Substring(7)); return; }
         if (request.StartsWith("\"tasks:")) { SendTasks(args.TryGetWebMessageAsString().Substring(6)); return; }
+        if (request.StartsWith("\"notice:")) { Announce(args.TryGetWebMessageAsString().Substring(7), true); return; }
+        if (request.StartsWith("\"question:")) { Announce(args.TryGetWebMessageAsString().Substring(9), false); return; }
         // Changed permissions must reach a microphone that is already open.
         string rid = NumberOf(request);
         if (request.Substring(rid == "" ? 1 : rid.Length + 8).StartsWith("\"op\":\"setPermission\"")) StopSpeech();
@@ -662,11 +718,12 @@ sealed class MainWindow : Form
             core.PostWebMessageAsJson(ok ? "{\"done\":true,\"result\":true}" : "{\"done\":true,\"result\":false}");
             return;
         }
-        if (request.StartsWith("\"stopKey:") || request.StartsWith("\"stay:") || request.StartsWith("\"boot"))
+        if (request.StartsWith("\"stopKey:") || request.StartsWith("\"stay:") || request.StartsWith("\"quiet:") || request.StartsWith("\"boot"))
         {
             string text = args.TryGetWebMessageAsString();
             bool ok = true;
             if (text.StartsWith("stopKey:")) ok = StopKey(text.Substring(8));
+            else if (text.StartsWith("quiet:")) ok = Quiet(text.Substring(6), true);
             else if (text.StartsWith("stay:")) { stay = !text.Contains(":off:"); Speak(text.EndsWith(":tr")); }
             else ok = text == "boot" ? Startup.Enabled() : Startup.Set(text == "bootOn");
             core.PostWebMessageAsJson(ok ? "{\"done\":true,\"result\":true}" : "{\"done\":true,\"result\":false}");
@@ -880,6 +937,17 @@ sealed class MainWindow : Form
             AddTestReminder("second");
             await Until("Second reminder is missing", page("!!document.querySelector('.taskDue')?.innerText.includes('+1')"));
             if (reminded != 2) throw new Exception("Second reminder was not announced");
+            // A finished analysis is announced. Quiet hours hold it until they end and drop questions.
+            Func<string, Task> say = text => core.ExecuteScriptAsync("chrome.webview.postMessage('" + text + "')");
+            await say("notice:Ready");
+            await Until("Notice is missing", () => Task.FromResult(reminded == 3));
+            int minute = (int)DateTime.Now.TimeOfDay.TotalMinutes;
+            if (!Quiet((minute + 1435) % 1440 + ":" + (minute + 60) % 1440, true) || !File.Exists(QuietFile)) throw new Exception("Quiet hours");
+            await say("question:Allow?");
+            await say("notice:Later");
+            await Until("Notice was not held", () => Task.FromResult(held.Count == 1 && held[0] == "Later"));
+            if (reminded != 3 || Quiet("5", true) || Quiet("0:1440", true)) throw new Exception("Not quiet: " + reminded);
+            if (!Quiet("0:0", true) || reminded != 4 || held.Count != 0) throw new Exception("Held notice is missing");
             // F24 with Ctrl, Alt and Shift: nothing else uses it.
             if (!StopKey("7:135") || StopKey("2:67") || StopKey("6:27") || !StopKey("0:0")) throw new Exception("Stop key");
             if (Startup.Enabled() || !Startup.Set(true) || Startup.Set(false)) throw new Exception("Start with Windows");

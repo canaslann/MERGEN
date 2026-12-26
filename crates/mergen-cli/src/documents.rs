@@ -90,6 +90,30 @@ pub fn run(
 /// The OCR helper allows 30 seconds plus 10 for each of at most 500 pages.
 pub(crate) const OCR_SECONDS: u64 = 5400;
 
+/// Ends a helper together with its own children.
+pub(crate) struct Running(pub Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(None)) {
+            return;
+        }
+        // OCR runs in a child of the helper and would continue on its own.
+        #[cfg(windows)]
+        if let Some(root) = env::var_os("SystemRoot") {
+            use std::os::windows::process::CommandExt;
+            let _ = Command::new(Path::new(&root).join("System32/taskkill.exe"))
+                .args(["/T", "/F", "/PID", &self.0.id().to_string()])
+                .creation_flags(0x08000000)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Run a helper to its end and pass on its output lines. It is ended together
 /// with its own children when `stopped` says so, when it stays silent for the
 /// first limit or when it exceeds the second. Returns whether it succeeded.
@@ -101,27 +125,6 @@ pub(crate) fn supervise(
     mut each: impl FnMut(String) -> io::Result<()>,
 ) -> io::Result<bool> {
     use std::io::{BufRead, BufReader};
-    struct Running(Child);
-    impl Drop for Running {
-        fn drop(&mut self) {
-            if !matches!(self.0.try_wait(), Ok(None)) {
-                return;
-            }
-            // OCR runs in a child of the helper and would continue on its own.
-            #[cfg(windows)]
-            if let Some(root) = env::var_os("SystemRoot") {
-                use std::os::windows::process::CommandExt;
-                let _ = Command::new(Path::new(&root).join("System32/taskkill.exe"))
-                    .args(["/T", "/F", "/PID", &self.0.id().to_string()])
-                    .creation_flags(0x08000000)
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

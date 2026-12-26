@@ -65,7 +65,7 @@ Güncel deprem sorgusunda il adını yaz. MERGEN, AFAD’ın son 100 kaydını T
 - **Uygula** ile örneğin `Arama alanına "Ankara" yaz ve Ara düğmesine tıkla` diyebilirsin. Penceredeki adları kullan. En fazla altı adım çalışır. **Doğrudan yap** açıkken adımlar sormadan uygulanır. Bir alanı değiştirmek içeriğini değiştirir. Bir öğe erişilebilir değilse genişletilmiş önizlemede Shift ile tıklayarak bir nokta seçebilirsin. Pencere değişince tekrar seçmen gerekebilir.
 - **Sesli sohbet** Türkçe ve İngilizce dinler ve konuşur. MERGEN yanıtın ilk cümlesi hazır olunca konuşmaya başlar. İstediğin an konuşarak sözünü kesebilirsin, öksürük veya kendi yankısı onu durdurmaz. Sesi [Supertonic 3](https://github.com/supertone-inc/supertonic) (OpenRAIL-M) üretir. **Ayarlar → Mikrofon** altında üç erkek sesi var. Yerel ses kurulu değilse Windows sesi kullanılır. **Ekran** panelindeki ses düğmesi aynı konuşma akışını seçilen pencereye bağlar. Bluetooth kulaklığın mikrofonu açılınca Windows sesi telefon kalitesine düşürür. Bu yüzden sen bir mikrofon seçmediysen MERGEN başka bir mikrofonu tercih eder.
 - **Görevler** bölümünde bir istek yaz veya uygun bir Windows işleminden sonra **Başarılı adımları kullan** seçeneğini kullan. Örneğin görevi **Ders** adıyla kaydet ve `Ders görevini çalıştır` yaz veya söyle. Kayıtlar WebView2 profilinde açık metin olarak tutulur. Parola kaydetme. Gizli sohbette görevler kullanılamaz.
-- Sohbete `10 dakika sonra su içmemi hatırlat` veya `her gün saat 9'da ilacımı almamı hatırlat` yazınca hatırlatma kurulur. Pencereyi kapatınca MERGEN tepside bekler ve hatırlatmalar gelmeye devam eder. Çıkmak için simgeye sağ tıkla. Bu davranışı ve isteğe bağlı **Windows ile başlat** seçeneğini Ayarlar'dan değiştirebilirsin. Otomatik başlatmayı yalnızca uygulama açan kayıtlı adımlar için ayrıca seçebilirsin. İki dakika ve üzeri gecikmede yalnızca hatırlatma gösterilir. Diğer görevler başlatmanı bekler.
+- Sohbete `10 dakika sonra su içmemi hatırlat` veya `her gün saat 9'da ilacımı almamı hatırlat` yazınca hatırlatma kurulur. Pencereyi kapatınca MERGEN tepside bekler ve hatırlatmalar gelmeye devam eder. Pencere önde değilken Windows bildirimi zamanı gelen hatırlatmayı, biten analiz ve uzun yanıtı, onay bekleyen işlemi haber verir. Bildirimde sorun yazmaz, gizli sohbet bildirim göndermez. Ayarlar’daki **Sessiz saatler** bildirimleri bitiş saatine kadar bekletir. Onay isteği beklemez, iki dakikada geçersiz olur. Çıkmak için simgeye sağ tıkla. Bu davranışı ve isteğe bağlı **Windows ile başlat** seçeneğini Ayarlar'dan değiştirebilirsin. Otomatik başlatmayı yalnızca uygulama açan kayıtlı adımlar için ayrıca seçebilirsin. İki dakika ve üzeri gecikmede yalnızca hatırlatma gösterilir. Diğer görevler başlatmanı bekler.
 - **Ctrl + Shift + X** araçları durdurur. Her programda çalışır, Ayarlar'dan değiştirebilirsin. Yeniden açmak için **Araçları aç** düğmesini kullan. Tamamlanmış işlemler kendiliğinden geri alınmaz.
 
 ## Araç izinleri
@@ -130,7 +130,7 @@ git clone https://github.com/canaslann/MERGEN.git
 Set-Location MERGEN
 python -m pip install Pillow
 cargo build --release --locked -p mergen-cli
-cargo build --release --locked -p mergen-cli --example desktop_worker
+cargo build --release --locked -p mergen-cli --bin desktop_worker
 npm.cmd --prefix ui ci
 npm.cmd --prefix ui run build
 python scripts/setup_engine.py --with-instruct

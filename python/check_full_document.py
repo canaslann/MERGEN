@@ -15,7 +15,7 @@ def check(home):
               f"and publish report R-{100+i} for the committee."] for i in range(1, 17)]
     doc = dict(key="plan", name="plan.pdf", size=5000, parts=parts)
     prompt = "When is launch scheduled? Give only the date."
-    with subprocess.Popen([ROOT / "target/release/examples/desktop_worker.exe"],
+    with subprocess.Popen([ROOT / "target/release/desktop_worker.exe"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                           encoding="utf8", cwd=ROOT, env=chat_env(home)) as worker:
         try:
@@ -35,7 +35,8 @@ def check(home):
                 raise AssertionError("Analysis stopped early")
             print(answer)
             assert "2030" in answer
-            assert {p["phase"] for p in progress} == {"scan", "merge", "write"}
+            # A saved chat also keeps an index of the file.
+            assert {p["phase"] for p in progress} == {"index", "scan", "merge", "write"}, progress
             percentages = [p["percent"] for p in progress]
             assert percentages == sorted(percentages)
             assert len(result["sources"]) == 4

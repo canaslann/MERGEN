@@ -22,10 +22,10 @@ const home=mkdtempSync(join(tmpdir(),'mergen-assistant-'))
 const title='MERGEN_TEST_'+process.pid
 const formScript=readFileSync('../python/check_assistant.py','utf8').split('source="""')[1].split('"""')[0].replace('TITLE',title)
 const form=spawn('powershell.exe',['-NoProfile','-Command',formScript],{windowsHide:true})
-const worker=spawn(resolve('../target/release/examples/desktop_worker.exe'),[],{
+const worker=spawn(resolve('../target/release/desktop_worker.exe'),[],{
   cwd:resolve('..'),windowsHide:true,env:{...process.env,MERGEN_CHAT_HOME:home,MERGEN_DESKTOP:home,MERGEN_GPU_BACKEND:'vulkan',OLLAMA_VULKAN:'true',CUDA_VISIBLE_DEVICES:'-1'},stdio:['pipe','pipe','inherit']
 })
-const tasks=spawn(resolve('../target/release/examples/desktop_worker.exe'),['--tasks'],{cwd:resolve('..'),windowsHide:true,env:{...process.env,MERGEN_CHAT_HOME:home},stdio:['pipe','pipe','inherit']})
+const tasks=spawn(resolve('../target/release/desktop_worker.exe'),['--tasks'],{cwd:resolve('..'),windowsHide:true,env:{...process.env,MERGEN_CHAT_HOME:home},stdio:['pipe','pipe','inherit']})
 let browser
 try{
   // This test covers the confirmation dialogs. Without them the request runs directly.
@@ -49,6 +49,7 @@ try{
   await page.exposeFunction('post',async data=>{
     if(!data)return
     if(typeof data==='string'&&data.startsWith('tasks:'))return void tasks.stdin.write(data.slice(6)+'\n')
+    if(/^(?:notice|question):/.test(data))return
     calls.push(data.op)
     console.log(data.op,data.kind||'',data.identity||'')
     if(typeof data==='string')return send({done:true,result:true})

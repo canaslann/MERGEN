@@ -17,7 +17,7 @@ def check(home):
     outside = home / "outside.md"
     outside.write_text("not authorized", encoding="utf8")
     env = dict(os.environ, MERGEN_CHAT_HOME=str(home), MERGEN_DESKTOP=str(home), MERGEN_PRELOAD="0")
-    exe = ROOT / ("target/release/examples/desktop_worker" + (".exe" if os.name == "nt" else ""))
+    exe = ROOT / ("target/release/desktop_worker" + (".exe" if os.name == "nt" else ""))
     with subprocess.Popen([exe], cwd=ROOT, env=env, text=True, encoding="utf8",
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
         def send(op, error=None, **params):
